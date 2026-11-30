@@ -9744,7 +9744,9 @@ const CardRecommendModal = ({ onClose }) => {
     const [expandedCardId, setExpandedCardId] = useState(null);
     const [selectedCategory, setSelectedCategory] = useState(null);
     const cards = accounts.filter(a => a.type === 'liability');
-    const categoryList = useMemo(() => [...new Set(cardRewards.map(r => r.category).filter(Boolean))], [cardRewards]);
+    // v5.123：已過期（截止日早於今天）的優惠不參與推薦與分類快選；無截止日或格式無法解析者視為有效
+    const activeRewards = useMemo(() => cardRewards.filter(r => getRewardExpiry(r).status !== 'expired'), [cardRewards]);
+    const categoryList = useMemo(() => [...new Set(activeRewards.map(r => r.category).filter(Boolean))], [activeRewards]);
 
     const results = useMemo(() => {
         const amt = Number(amountStr) || 0;
@@ -9765,11 +9767,11 @@ const CardRecommendModal = ({ onClose }) => {
         return cards.map(card => {
             let best = null, unmetBest = null;
             if (selectedCategory) {
-                cardRewards.filter(r => r.cardId === card.id && r.category === selectedCategory).forEach(r => {
+                activeRewards.filter(r => r.cardId === card.id && r.category === selectedCategory).forEach(r => {
                     [best, unmetBest] = considerRule(best, unmetBest, r);
                 });
             } else if (input) {
-                cardRewards.filter(r => r.cardId === card.id).forEach(r => {
+                activeRewards.filter(r => r.cardId === card.id).forEach(r => {
                     const channel = (r.channel || '').toLowerCase();
                     const conditions = (r.conditions || '').toLowerCase();
                     // 通路名稱通常是廣泛分類（例如銀行常見的「指定百貨、居家裝修、時尚品味（大筆刷）」
@@ -9783,7 +9785,7 @@ const CardRecommendModal = ({ onClose }) => {
             }
             return { card, best, unmetBest };
         }).sort((a, b) => (b.best?.effective || 0) - (a.best?.effective || 0));
-    }, [cards, cardRewards, merchant, amountStr, selectedCategory]);
+    }, [cards, activeRewards, merchant, amountStr, selectedCategory]);
 
     return ReactDOM.createPortal(
         <div className="fixed inset-0 bg-black/50 z-[1300] flex items-center justify-center p-4 animate-fade-in">
