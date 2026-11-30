@@ -2841,11 +2841,15 @@ const handleManualRestore = async (url, pwd, isAutoCheck = false) => {
     // 同分類/同低消門檻/同是否需登錄），存在就直接覆蓋更新那一筆而非疊加出一條重複列——自動發現
     // 排程每天重跑、或同一份公告文案重新貼上解析時，常會再產生一批「內容幾乎一樣」的候選規則，
     // 這能避免清單越滾越肥大，同時保留同通路不同低消門檻（多級距）各自是獨立一條規則
+    // v5.122：新增且命中指紋（覆蓋既有）時回傳 { channel, changes[] }，其餘情況回傳 null，
+    // 供呼叫端顯示「已更新：截止日 A → B」；差異以目前 state 快照計算，不影響下方寫入邏輯
     const handleSaveCardReward = (reward) => {
         if (reward.id) {
             setCardRewards(prev => prev.map(r => r.id === reward.id ? { ...r, ...reward } : r));
-            return;
+            return null;
         }
+        const mergedWith = cardRewards.find(r => getRewardFingerprint(r) === getRewardFingerprint(reward));
+        const mergeInfo = mergedWith ? { channel: reward.channel, changes: diffRewardForMerge(mergedWith, reward) } : null;
         setCardRewards(prev => {
             const fp = getRewardFingerprint(reward);
             const existing = prev.find(r => getRewardFingerprint(r) === fp);
@@ -2854,6 +2858,7 @@ const handleManualRestore = async (url, pwd, isAutoCheck = false) => {
             }
             return [...prev, { ...reward, id: generateId(), createdAt: Date.now() }];
         });
+        return mergeInfo;
     };
     const handleDeleteCardReward = (id) => {
         setCardRewards(prev => prev.filter(r => r.id !== id));
@@ -6000,6 +6005,35 @@ const CARD_REWARD_FIELD_LABELS = { channel: '通路', category: '分類', percen
 // 判斷「是不是同一條規則」，刻意不含 percentage/capAmount/conditions 等會隨優惠內容更新而變動的欄位，
 // 讓「同一條規則的回饋率調整」能正確覆蓋更新，而非被誤判成另一條新規則、產生重複列
 const getRewardFingerprint = (r) => [r.cardId || '', (r.channel || '').trim(), (r.category || '').trim(), r.minSpend ?? '', !!r.registrationRequired].join('|');
+// v5.122：覆蓋既有優惠時，列出「舊值 → 新值」差異，讓使用者確認延長/調整有真的生效（純函式，不動資料）
+const REWARD_DIFF_FIELDS = [
+    ['validFrom', '開始日'], ['validUntil', '截止日'], ['percentage', '基礎回饋率%'],
+    ['bonusPercentage', '加碼回饋率%'], ['capAmount', '上限$'], ['conditions', '條件'],
+];
+const diffRewardForMerge = (oldR, newR) => {
+    const norm = (v) => (v === undefined || v === null || v === '') ? '' : String(v);
+    const show = (k, v) => norm(v) === '' ? '（無）' : (k === 'capAmount' ? formatMoney(v) : String(v));
+    const changes = [];
+    REWARD_DIFF_FIELDS.forEach(([k, label]) => {
+        if (!(k in newR)) return;
+        if (norm(oldR[k]) === norm(newR[k])) return;
+        changes.push(k === 'conditions' ? `${label}已更新` : `${label}：${show(k, oldR[k])} → ${show(k, newR[k])}`);
+    });
+    return changes;
+};
+// v5.122：解析優惠截止日（西元年，接受 YYYY-MM-DD / YYYY/MM/DD / YYYY.MM.DD）並回傳狀態
+// 回傳 { status: 'expired'|'soon'|'active'|'none', days }：none = 無截止日或格式無法解析（視為長期有效、不加徽章）
+const getRewardExpiry = (r) => {
+    const m = String(r.validUntil || '').match(/(\d{4})[-\/.](\d{1,2})[-\/.](\d{1,2})/);
+    if (!m) return { status: 'none', days: null };
+    const until = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+    const now = new Date();
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const days = Math.round((until - today) / 86400000);
+    if (days < 0) return { status: 'expired', days };
+    if (days <= 7) return { status: 'soon', days };
+    return { status: 'active', days };
+};
 const CardRewardEditRow = ({ row, onChange, onRemove }) => {
     const { accounts } = React.useContext(DataContext);
     const cards = accounts.filter(a => a.type === 'liability');
@@ -6054,8 +6088,15 @@ const CardRewardEditRow = ({ row, onChange, onRemove }) => {
 const CardRewardManager = ({ onBack }) => {
     const { accounts, cardRewards, handleSaveCardReward, handleDeleteCardReward, handleParseCardRewardsWithAI,
             handleFetchPendingRewards, handleAckPendingRewards,
-            geminiApiKey, setGeminiApiKey, showConfirm } = React.useContext(DataContext);
+            geminiApiKey, setGeminiApiKey, showConfirm, showAlert } = React.useContext(DataContext);
     const cards = accounts.filter(a => a.type === 'liability');
+    // v5.122：存檔時若覆蓋了既有優惠，彙整「舊值 → 新值」讓使用者確認延長/調整有生效
+    const reportMerges = (results) => {
+        const merged = results.filter(Boolean);
+        if (merged.length === 0) return;
+        const lines = merged.map(m => `【${m.channel}】${m.changes.length ? m.changes.join('；') : '內容無變動'}`);
+        showAlert(`已覆蓋更新 ${merged.length} 筆既有優惠`, lines.join('\n'));
+    };
     const [showKeyInput, setShowKeyInput] = useState(!geminiApiKey);
     const [showManualAdd, setShowManualAdd] = useState(false);
     const [rawText, setRawText] = useState('');
@@ -6096,7 +6137,7 @@ const CardRewardManager = ({ onBack }) => {
         // v5.96：CardRewardEditRow 已可編輯 minSpend/bonusPercentage/limitedQuota 等欄位，連同既有
         // 已能編輯卻先前被這裡遺漏的 tags/registrationRequired/validFrom/sourceUrl 一併補上，避免使用者
         // 審核自動發現項目時改了這些欄位卻被靜默丟棄（GAS 端目前尚未產生這些欄位，缺省值不影響既有流程）
-        handleSaveCardReward({
+        const mergeInfo = handleSaveCardReward({
             channel: item.channel, category: item.category, percentage: item.percentage,
             capAmount: item.capAmount, minSpend: item.minSpend ?? null, bonusPercentage: item.bonusPercentage ?? null,
             conditions: item.conditions, validFrom: item.validFrom ?? null, validUntil: item.validUntil,
@@ -6105,13 +6146,14 @@ const CardRewardManager = ({ onBack }) => {
             cardId: item.cardId, rawText: `[自動發現] ${item.cardName}`,
         });
         handleAckPendingRewards([item.id]);
+        return mergeInfo;
     };
     const dismissDiscoveredItem = (item) => {
         handleAckPendingRewards([item.id]);
     };
     const confirmSaveDiscovered = (idx) => {
         const item = discovered[idx];
-        confirmSaveDiscoveredItem(item);
+        reportMerges([confirmSaveDiscoveredItem(item)]);
         setDiscovered(prev => prev.filter((_, i) => i !== idx));
         setSelectedDiscoveredIds(prev => prev.filter(id => id !== item.id));
     };
@@ -6123,7 +6165,7 @@ const CardRewardManager = ({ onBack }) => {
     };
     const batchConfirmDiscovered = () => {
         const items = discovered.filter(d => selectedDiscoveredIds.includes(d.id));
-        items.forEach(confirmSaveDiscoveredItem);
+        reportMerges(items.map(confirmSaveDiscoveredItem));
         setDiscovered(prev => prev.filter(d => !selectedDiscoveredIds.includes(d.id)));
         setSelectedDiscoveredIds([]);
     };
@@ -6145,7 +6187,7 @@ const CardRewardManager = ({ onBack }) => {
         setPending(prev => prev.map((r, i) => i === idx ? { ...r, [field]: CARD_REWARD_NUMERIC_FIELDS.includes(field) ? (value === '' ? null : Number(value)) : field === 'cardId' ? (value || null) : value } : r));
     };
     const confirmSavePending = () => {
-        pending.forEach(r => handleSaveCardReward({ ...r, rawText }));
+        reportMerges(pending.map(r => handleSaveCardReward({ ...r, rawText })));
         setPending(null);
         setRawText('');
         setTargetCardId('');
@@ -6155,19 +6197,33 @@ const CardRewardManager = ({ onBack }) => {
         setEditingItem(prev => ({ ...prev, [field]: CARD_REWARD_NUMERIC_FIELDS.includes(field) ? (value === '' ? null : Number(value)) : field === 'cardId' ? (value || null) : value }));
     };
     const saveEditingItem = () => {
-        handleSaveCardReward(editingItem);
+        reportMerges([handleSaveCardReward(editingItem)]);
         setEditingItem(null);
     };
 
+    // v5.122：搜尋（通路/分類/條件/標籤/卡片名）＋ 排序（有效優先、快到期的在前、過期沉底）
+    const [rewardSearch, setRewardSearch] = useState('');
+    const visibleRewards = useMemo(() => {
+        const q = rewardSearch.trim().toLowerCase();
+        const rank = { soon: 0, active: 1, none: 2, expired: 3 };
+        const list = cardRewards.filter(r => {
+            if (!q) return true;
+            const hay = [r.channel, r.category, r.conditions, (r.tags || []).join(' '), cardName(r.cardId)].join(' ').toLowerCase();
+            return hay.includes(q);
+        });
+        return list.map(r => ({ r, ex: getRewardExpiry(r) }))
+            .sort((a, b) => (rank[a.ex.status] - rank[b.ex.status]) || ((a.ex.days ?? 0) - (b.ex.days ?? 0)))
+            .map(x => x.r);
+    }, [cardRewards, rewardSearch, accounts]);
     const grouped = useMemo(() => {
         const map = {};
-        cardRewards.forEach(r => {
+        visibleRewards.forEach(r => {
             const key = r.cardId || '__none__';
             if (!map[key]) map[key] = [];
             map[key].push(r);
         });
         return map;
-    }, [cardRewards]);
+    }, [visibleRewards]);
 
     const [selectedRewardIds, setSelectedRewardIds] = useState([]);
     const [batchTargetCardId, setBatchTargetCardId] = useState('');
@@ -6176,7 +6232,8 @@ const CardRewardManager = ({ onBack }) => {
         setBatchTargetCardId('');
     };
     const toggleSelectAllRewards = () => {
-        setSelectedRewardIds(prev => prev.length === cardRewards.length ? [] : cardRewards.map(r => r.id));
+        // 全選只作用在目前搜尋結果可見的項目，避免誤選到被篩掉的規則後批次刪除
+        setSelectedRewardIds(prev => (visibleRewards.length > 0 && visibleRewards.every(r => prev.includes(r.id))) ? [] : visibleRewards.map(r => r.id));
         setBatchTargetCardId('');
     };
     const batchDeleteRewards = () => {
@@ -6308,8 +6365,20 @@ const CardRewardManager = ({ onBack }) => {
                 {cardRewards.length === 0 && <div className="text-sm text-gray-400 py-4 text-center">尚無優惠規則</div>}
                 {cardRewards.length > 0 && (
                     <div className="shrink-0 space-y-2">
+                        <div className="relative">
+                            <input type="text" value={rewardSearch} onChange={e => setRewardSearch(e.target.value)}
+                                placeholder="搜尋通路／分類／卡片／標籤"
+                                className="w-full bg-white border border-gray-200 rounded-lg p-2 pr-8 text-sm outline-none" />
+                            {rewardSearch && (
+                                <button onClick={() => setRewardSearch('')} className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400"><Icon name="close" size={14}/></button>
+                            )}
+                        </div>
+                        <div className="text-[10px] text-gray-400">
+                            共 {cardRewards.length} 筆{rewardSearch.trim() ? `，符合 ${visibleRewards.length} 筆` : ''}（有效且快到期者排前面，已過期沉底）
+                        </div>
+                        {visibleRewards.length === 0 && <div className="text-sm text-gray-400 py-4 text-center">找不到符合的優惠</div>}
                         <button onClick={toggleSelectAllRewards} className="text-[10px] text-gray-400 underline">
-                            {selectedRewardIds.length === cardRewards.length ? '取消全選' : '全選'}
+                            {(visibleRewards.length > 0 && visibleRewards.every(r => selectedRewardIds.includes(r.id))) ? '取消全選' : (rewardSearch.trim() ? '全選（僅搜尋結果）' : '全選')}
                         </button>
                         {selectedRewardIds.length > 0 && (
                             <div className="muji-card p-2 space-y-2">
@@ -6331,8 +6400,10 @@ const CardRewardManager = ({ onBack }) => {
                     <div key={key}>
                         <div className="text-xs text-gray-400 mb-2 uppercase tracking-widest">{key === '__none__' ? '未指定卡片' : cardName(key)}</div>
                         <div className="space-y-2">
-                            {grouped[key].map(r => (
-                                <div key={r.id} className="muji-card p-3 flex items-center justify-between gap-2">
+                            {grouped[key].map(r => {
+                                const ex = getRewardExpiry(r);
+                                return (
+                                <div key={r.id} className={`muji-card p-3 flex items-center justify-between gap-2 ${ex.status === 'expired' ? 'opacity-50' : ''}`}>
                                     <div className="flex items-start gap-2">
                                         <input type="checkbox" className="mt-0.5" checked={selectedRewardIds.includes(r.id)}
                                             onChange={() => toggleRewardSelect(r.id)} />
@@ -6347,7 +6418,13 @@ const CardRewardManager = ({ onBack }) => {
                                             {r.conditions && <div className="text-gray-400 mt-0.5">{r.conditions}</div>}
                                             {r.registrationRequired && <div className="text-orange-500 mt-0.5">⚠️ 需先登錄/選用</div>}
                                             {r.limitedQuota && <div className="text-orange-500 mt-0.5">⚠️ 限量優惠</div>}
-                                            {r.validUntil && <div className="text-gray-400 mt-0.5">截止：{r.validUntil}</div>}
+                                            {r.validUntil && (
+                                                <div className={`mt-0.5 ${ex.status === 'expired' ? 'text-red-500' : ex.status === 'soon' ? 'text-orange-500' : 'text-gray-400'}`}>
+                                                    截止：{r.validUntil}
+                                                    {ex.status === 'expired' && '（已過期）'}
+                                                    {ex.status === 'soon' && (ex.days === 0 ? '（今天到期）' : `（${ex.days} 天後到期）`)}
+                                                </div>
+                                            )}
                                         </div>
                                     </div>
                                     <div className="flex items-center gap-2 shrink-0">
@@ -6355,7 +6432,8 @@ const CardRewardManager = ({ onBack }) => {
                                         <button onClick={() => showConfirm('刪除優惠規則', `確定刪除「${r.channel}」？`, () => handleDeleteCardReward(r.id))} className="text-gray-400 hover:text-red-500"><Icon name="close" size={14}/></button>
                                     </div>
                                 </div>
-                            ))}
+                                );
+                            })}
                         </div>
                     </div>
                 ))}
