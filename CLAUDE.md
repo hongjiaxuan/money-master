@@ -72,7 +72,9 @@ const { useState, useMemo, useEffect, useRef, useCallback } = React;
                      「下一欄」鍵只換欄位、存檔另有按鈕。TransactionModal 以獨立旗標 splitView（刻意不新增 type 值，避免觸發
                      『切換類型時重置』effect 誤選收入分類）提前 return 此元件，其餘流程未動。
                      存檔走 handleSaveReceiptSplit（一次 set，勿改成迴圈連呼 handleSaveTransaction，會因閉包讀舊 state 互相覆蓋）；
-                     v1 邊界：僅台幣支出，不支援外幣/多人分帳/分期/子分類
+                     v5.127 起：每列可選子分類（選填）；支援多人分帳（payer:'multi'，均分：我+勾選的人共 n+1 人，每位參與者四捨五入取整，
+                     尾數留給我，splitMyShare = 總額 − Σ他人，格式與 TransactionModal 一致）；金額欄只有「正在輸入的那一欄」顯示算式，
+                     按 = 或換欄位即收成結果。v1 邊界：僅台幣支出，不支援外幣/分期；多人分帳沿用既有限制（不支援退款）
   TransactionModal   記帳 Modal（複雜多步驟元件，勿拆分）
   QuickAddSheet      快速記帳扇形選單
   AccountModal       帳戶新增/編輯（含貸款類型表單）
@@ -219,7 +221,7 @@ mm_dismissed_bill_reminders（本機-only，v5.109，首頁帳單到期提醒彈
                                   // 的一筆批次歷史紀錄，供 SplitManager 歷史抽屜定位/一鍵反結算；手動刪除此筆
                                   // 交易時 handleDeleteTransaction 會同步移除對應的 settleBatches 紀錄
   receiptId,                     // 收據拆單（optional，v5.124）：同一張收據拆成多個分類時，各筆共用的標記（'rcp_'+id），
-                                  // 純標記，不參與任何統計/餘額；由 ReceiptSplitModal 寫入、已列入 PRESERVE_ON_EDIT_KEYS，編輯單筆不會遺失
+                                  // 純標記，不參與任何統計/餘額；由 ReceiptSplitPanel 寫入、已列入 PRESERVE_ON_EDIT_KEYS，編輯單筆不會遺失
   fxLocked,                      // 外幣交易「預估→出帳鎖定覆蓋」（optional，v5.96）：true 時 TransactionModal 的
                                   // fx 自動換算 useEffect 不會用 fxAmount*fxRate 覆寫 amount，通常是 ReconcileView
                                   // 核銷台幣實扣額後寫入；使用者可在記帳畫面手動切換鎖定狀態
