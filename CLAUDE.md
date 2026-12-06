@@ -74,7 +74,8 @@ const { useState, useMemo, useEffect, useRef, useCallback } = React;
                      存檔走 handleSaveReceiptSplit（一次 set，勿改成迴圈連呼 handleSaveTransaction，會因閉包讀舊 state 互相覆蓋）；
                      v5.127 起：每列可選子分類（選填）；支援多人分帳（payer:'multi'，均分：我+勾選的人共 n+1 人，每位參與者四捨五入取整，
                      尾數留給我，splitMyShare = 總額 − Σ他人，格式與 TransactionModal 一致）；金額欄只有「正在輸入的那一欄」顯示算式，
-                     按 = 或換欄位即收成結果。v1 邊界：僅台幣支出，不支援外幣/分期；多人分帳沿用既有限制（不支援退款）
+                     按 = 或換欄位即收成結果。v5.128：「分帳對象（單選，我墊/對方墊/代購用）」「多人分帳參與者（多選）」「扣款帳戶」
+                     三個區塊一律依『實際生效的分帳方式』（逐列覆寫優先，否則跟隨共用）決定顯示，不看共用值本身。v1 邊界：僅台幣支出，不支援外幣/分期；多人分帳沿用既有限制（不支援退款）
   TransactionModal   記帳 Modal（複雜多步驟元件，勿拆分）
   QuickAddSheet      快速記帳扇形選單
   AccountModal       帳戶新增/編輯（含貸款類型表單）
