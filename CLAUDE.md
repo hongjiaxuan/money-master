@@ -67,7 +67,10 @@ const { useState, useMemo, useEffect, useRef, useCallback } = React;
   SplitContactManager    分帳對象 CRUD（設定頁入口，v5.31 新增；v5.32 起為唯一入口，SplitManager 內建管理 Modal 已移除）
   CardRewardManager      信用卡優惠規則 CRUD（設定頁入口，v5.54 新增；貼文案 LLM 解析或手動輸入；v5.56 起新增「自動發現」拉取/審核區塊；v5.57 起自動發現清單與已存檔清單皆支援整批操作，手動新增區塊改可折疊；v5.96 起新增 minSpend/bonusPercentage/limitedQuota 欄位＋ getRewardFingerprint 多級距指紋去重）
   DebtManager            借還款追蹤（對象清單/詳情/DebtEntryModal，在 AssetsView 前）
-  ReceiptSplitModal  收據拆單（v5.124，QuickAddSheet 右上角入口）：總額→逐類分配（歸零才能存）→共用分帳/帳戶、逐列可覆寫；
+  ReceiptSplitPanel  收據拆單（v5.126，記帳視窗第四個分頁「拆單」，僅新增交易時顯示；v5.124/125 的快速記帳入口與獨立 Modal 已移除）：
+                     總額→逐類分配（歸零才能存）→共用分帳/帳戶、逐列可覆寫；金額欄共用計算機鍵盤（safeMathEval，可打 35+120+60），
+                     「下一欄」鍵只換欄位、存檔另有按鈕。TransactionModal 以獨立旗標 splitView（刻意不新增 type 值，避免觸發
+                     『切換類型時重置』effect 誤選收入分類）提前 return 此元件，其餘流程未動。
                      存檔走 handleSaveReceiptSplit（一次 set，勿改成迴圈連呼 handleSaveTransaction，會因閉包讀舊 state 互相覆蓋）；
                      v1 邊界：僅台幣支出，不支援外幣/多人分帳/分期/子分類
   TransactionModal   記帳 Modal（複雜多步驟元件，勿拆分）
