@@ -7687,20 +7687,22 @@ const QuickAddSheet = ({ templates, accounts, categories, onClose, onSelect, onG
     const itemsPerPage = 5;
 
     // 分頁計算邏輯
+    // v5.124：「收據拆單」併入扇形成為第一顆按鈕（與模板同一個扇形，不另開入口）
+    const fanItems = onReceiptSplit ? [{ id: '__receipt_split__', __receipt: true, name: '收據拆單' }, ...templates] : templates;
     let displayTemplates = [];
     let showMore = false;
 
-    if (templates.length <= 6) {
-        displayTemplates = templates;
+    if (fanItems.length <= 6) {
+        displayTemplates = fanItems;
     } else {
-        const totalPages = Math.ceil(templates.length / itemsPerPage);
+        const totalPages = Math.ceil(fanItems.length / itemsPerPage);
         const isLastPage = page >= totalPages - 1;
         const startIndex = page * itemsPerPage;
 
         if (isLastPage) {
-            displayTemplates = templates.slice(startIndex);
+            displayTemplates = fanItems.slice(startIndex);
         } else {
-            displayTemplates = templates.slice(startIndex, startIndex + itemsPerPage);
+            displayTemplates = fanItems.slice(startIndex, startIndex + itemsPerPage);
             showMore = true;
         }
     }
@@ -7728,12 +7730,6 @@ const QuickAddSheet = ({ templates, accounts, categories, onClose, onSelect, onG
                         {page > 0 ? `快速記帳 (第 ${page + 1} 頁)` : '快速記帳'}
                     </h3>
                 </div>
-                {/* v5.124 收據拆單入口：一張收據拆成多個分類，付款/分帳只填一次 */}
-                {onReceiptSplit && (
-                    <button onClick={onReceiptSplit} className="absolute top-4 right-5 z-20 flex items-center gap-1 px-3 py-1.5 rounded-full border border-gray-200 text-xs text-gray-500 bg-white active:scale-95 transition">
-                        <Icon name="split" size={14} /> 收據拆單
-                    </button>
-                )}
                 
                 <div className="absolute bottom-[-60px] left-1/2 -translate-x-1/2 w-[350px] h-[350px] rounded-full border border-dashed border-gray-200 pointer-events-none"></div>
                 
@@ -7756,6 +7752,23 @@ const QuickAddSheet = ({ templates, accounts, categories, onClose, onSelect, onG
                         const x = radius * Math.cos(angleRad);
                         const y = radius * Math.sin(angleRad);
                         const accName = accounts.find(a => a.id === t.accountId)?.name || '未知';
+
+                        if (t.__receipt) {
+                            return (
+                                <button
+                                    key={t.id}
+                                    onClick={(e) => { e.stopPropagation(); if(triggerHaptic) triggerHaptic(); onReceiptSplit(); }}
+                                    className="absolute w-16 h-16 -ml-8 -mt-8 rounded-full bg-white shadow-md border border-dashed border-[#333] flex flex-col items-center justify-center gap-0.5 active:scale-95 transition-all hover:bg-gray-50 z-50"
+                                    style={{
+                                        transform: `translate(${x}px, ${y}px)`,
+                                        animation: `fan-out 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275) ${index * 0.05}s backwards`
+                                    }}
+                                >
+                                    <div className="text-[#333]"><Icon name="split" size={20}/></div>
+                                    <span className="text-[9px] font-medium text-gray-600">收據拆單</span>
+                                </button>
+                            );
+                        }
 
                         return (
                             <button 
