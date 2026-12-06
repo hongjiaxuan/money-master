@@ -67,6 +67,9 @@ const { useState, useMemo, useEffect, useRef, useCallback } = React;
   SplitContactManager    分帳對象 CRUD（設定頁入口，v5.31 新增；v5.32 起為唯一入口，SplitManager 內建管理 Modal 已移除）
   CardRewardManager      信用卡優惠規則 CRUD（設定頁入口，v5.54 新增；貼文案 LLM 解析或手動輸入；v5.56 起新增「自動發現」拉取/審核區塊；v5.57 起自動發現清單與已存檔清單皆支援整批操作，手動新增區塊改可折疊；v5.96 起新增 minSpend/bonusPercentage/limitedQuota 欄位＋ getRewardFingerprint 多級距指紋去重）
   DebtManager            借還款追蹤（對象清單/詳情/DebtEntryModal，在 AssetsView 前）
+  ReceiptSplitModal  收據拆單（v5.124，QuickAddSheet 右上角入口）：總額→逐類分配（歸零才能存）→共用分帳/帳戶、逐列可覆寫；
+                     存檔走 handleSaveReceiptSplit（一次 set，勿改成迴圈連呼 handleSaveTransaction，會因閉包讀舊 state 互相覆蓋）；
+                     v1 邊界：僅台幣支出，不支援外幣/多人分帳/分期/子分類
   TransactionModal   記帳 Modal（複雜多步驟元件，勿拆分）
   QuickAddSheet      快速記帳扇形選單
   AccountModal       帳戶新增/編輯（含貸款類型表單）
@@ -212,6 +215,8 @@ mm_dismissed_bill_reminders（本機-only，v5.109，首頁帳單到期提醒彈
   settleBatchId,                 // 結算批次 id（optional，v5.96，僅結算轉帳本身）：對應 mm_settle_batches 裡
                                   // 的一筆批次歷史紀錄，供 SplitManager 歷史抽屜定位/一鍵反結算；手動刪除此筆
                                   // 交易時 handleDeleteTransaction 會同步移除對應的 settleBatches 紀錄
+  receiptId,                     // 收據拆單（optional，v5.124）：同一張收據拆成多個分類時，各筆共用的標記（'rcp_'+id），
+                                  // 純標記，不參與任何統計/餘額；由 ReceiptSplitModal 寫入、已列入 PRESERVE_ON_EDIT_KEYS，編輯單筆不會遺失
   fxLocked,                      // 外幣交易「預估→出帳鎖定覆蓋」（optional，v5.96）：true 時 TransactionModal 的
                                   // fx 自動換算 useEffect 不會用 fxAmount*fxRate 覆寫 amount，通常是 ReconcileView
                                   // 核銷台幣實扣額後寫入；使用者可在記帳畫面手動切換鎖定狀態
