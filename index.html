@@ -7946,6 +7946,7 @@ const ReceiptSplitPanel = ({ accounts, categories, renderTabs, onClose }) => {
         { key: 0, categoryId: '', subCategoryId: '', amountStr: '0', mode: '', people: [] },
         { key: 1, categoryId: '', subCategoryId: '', amountStr: '0', mode: '', people: [] }
     ]);
+    const [openKey, setOpenKey] = useState(null);       // 目前展開細項的列（一次只展開一列，其餘收成一行）
     const [active, setActive] = useState('total');       // 計算機目前輸入的欄位：'total' | 列 key
 
     const MODE_LABELS = { none: '個人支出', me: '我墊分攤', other: '對方墊付', advance: '幫人代購', multi: '多人分帳' };
@@ -7980,7 +7981,12 @@ const ReceiptSplitPanel = ({ accounts, categories, renderTabs, onClose }) => {
     const activate = (key) => { if (key !== active) collapseField(active); setActive(key); };
     const updateRow = (key, patch) => setRows(prev => prev.map(r => r.key === key ? { ...r, ...patch } : r));
     const addRow = () => { const k = rowKeySeq.current++; collapseField(active); setRows(prev => [...prev, { key: k, categoryId: '', subCategoryId: '', amountStr: '0', mode: '', people: [] }]); setActive(k); };
-    const removeRow = (key) => { setRows(prev => prev.length > 1 ? prev.filter(r => r.key !== key) : prev); if (active === key || String(active).startsWith(key + '|')) setActive('total'); };
+    const toggleOpen = (key) => {
+        if (openKey === key) { if (String(active).startsWith(key + '|')) activate(key); setOpenKey(null); }
+        else { if (openKey !== null && String(active).startsWith(openKey + '|')) activate(openKey); setOpenKey(key); }
+    };
+    const removeRow = (key) => {
+        if (openKey === key) setOpenKey(null); setRows(prev => prev.length > 1 ? prev.filter(r => r.key !== key) : prev); if (active === key || String(active).startsWith(key + '|')) setActive('total'); };
     const fillRemaining = (key) => {
         setRows(prev => prev.map(r => r.key === key ? { ...r, amountStr: String((Math.round(evalAmt(r.amountStr) * 100) + remainingCents) / 100) } : r));
     };
@@ -8117,7 +8123,7 @@ const ReceiptSplitPanel = ({ accounts, categories, renderTabs, onClose }) => {
             </div>
             <div className="bg-[#F5F5F3] pb-2">{renderTabs()}</div>
 
-            <div className="flex-1 min-h-0 overflow-y-auto px-5 py-3 space-y-3">
+            <div className="flex-1 min-h-0 overflow-y-auto px-4 py-2 space-y-2.5">
                 <div className="grid grid-cols-2 gap-3">
                     <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className={inputCls} />
                     <input type="text" value={note} onChange={(e) => setNote(e.target.value)} placeholder="備註（店家，如：大賣場）" className={inputCls} />
@@ -8132,10 +8138,10 @@ const ReceiptSplitPanel = ({ accounts, categories, renderTabs, onClose }) => {
                 </div>
 
                 <div>
-                    <label className="text-xs text-gray-400 mb-1.5 block">分帳方式（共用）</label>
-                    <div className="flex flex-wrap gap-2">
+                    <label className="text-xs text-gray-400 mb-1 block">分帳方式（共用）</label>
+                    <div className="flex flex-wrap gap-1.5">
                         {Object.keys(MODE_LABELS).map(k => (
-                            <button key={k} onClick={() => setMode(k)} className={chip(mode === k)}>{MODE_LABELS[k]}</button>
+                            <button key={k} onClick={() => setMode(k)} className={chip(mode === k) + ' !px-2.5 !py-1 !text-xs'}>{MODE_LABELS[k]}</button>
                         ))}
                     </div>
                 </div>
@@ -8150,7 +8156,7 @@ const ReceiptSplitPanel = ({ accounts, categories, renderTabs, onClose }) => {
                 {!allOther ? (
                     <div>
                         <label className="text-xs text-gray-400 mb-1 block">扣款帳戶</label>
-                        <select value={accountId} onChange={(e) => setAccountId(e.target.value)} className={inputCls}>
+                        <select value={accountId} onChange={(e) => setAccountId(e.target.value)} className={inputCls + ' !py-2'}>
                             {payAccounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
                         </select>
                     </div>
@@ -8161,24 +8167,50 @@ const ReceiptSplitPanel = ({ accounts, categories, renderTabs, onClose }) => {
                 <div>
                     <label className="text-xs text-gray-400 mb-1.5 block">分類分配（點金額後用下方計算機輸入，可打 35+120+60）</label>
                     <div className="space-y-2.5">
-                        {rows.map((r, idx) => (
-                            <div key={r.key} className={`border rounded-lg p-2.5 space-y-2 ${(active === r.key || String(active).startsWith(r.key + '|')) ? 'border-[#333]' : 'border-gray-200'}`}>
-                                <div className="flex gap-2 items-center">
-                                    <select value={r.categoryId} onChange={(e) => updateRow(r.key, { categoryId: e.target.value, subCategoryId: '' })} className={inputCls + ' flex-1'}>
+                        {rows.map((r, idx) => {
+                            const open = openKey === r.key;
+                            const eff = r.mode || mode;
+                            const cat = expenseCats.find(x => x.id === r.categoryId);
+                            const subName = (cat && (cat.subCategories || []).find(sc => sc.id === r.subCategoryId) || {}).name;
+                            const ppl = r.people || [];
+                            const parts = [];
+                            if (subName) parts.push(subName);
+                            if (eff !== 'none') parts.push(MODE_LABELS[eff]);
+                            if (eff === 'multi' && ppl.length > 0) {
+                                parts.push(ppl.map(n => `${n} ${formatMoney(evalAmt((r.shares || {})[n] || '0'))}`).join('、'));
+                                parts.push(`我 ${formatMoney(myShareOf(r))}`);
+                            }
+                            const needPick = eff === 'multi' && ppl.length === 0;
+                            const canFill = remainingCents > 0 && totalCents > 0 && !(evalAmt(r.amountStr) > 0);
+                            return (
+                            <div key={r.key} className={`border rounded-lg p-2 space-y-1.5 ${(active === r.key || String(active).startsWith(r.key + '|')) ? 'border-[#333]' : 'border-gray-200'}`}>
+                                <div className="flex gap-1.5 items-center">
+                                    <select value={r.categoryId} onChange={(e) => updateRow(r.key, { categoryId: e.target.value, subCategoryId: '' })} className={inputCls + ' flex-1 min-w-0 !py-2'}>
                                         <option value="">選擇分類</option>
                                         {expenseCats.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
                                     </select>
-                                    <button type="button" onClick={() => activate(r.key)} className={`w-32 px-2 py-1.5 ${fieldBtn(active === r.key)}`}>
+                                    <button type="button" onClick={() => activate(r.key)} className={`w-28 px-2 py-1.5 ${fieldBtn(active === r.key)}`}>
                                         <div className="text-sm font-medium text-[#333] truncate">{fmtExpr(r.amountStr)}</div>
                                     </button>
+                                    <button type="button" onClick={() => toggleOpen(r.key)} className="px-2 py-1.5 text-gray-400" aria-label={`${open ? '收合' : '展開'}第 ${idx + 1} 列`}><span className={`inline-block text-base leading-none transition-transform ${open ? 'rotate-180' : ''}`}>▾</span></button>
                                     <button onClick={() => removeRow(r.key)} disabled={rows.length <= 1} className="p-1 text-gray-400 disabled:opacity-30" aria-label={`移除第 ${idx + 1} 列`}><Icon name="close" size={16} /></button>
                                 </div>
-                                {(() => { const c = expenseCats.find(x => x.id === r.categoryId); return c && (c.subCategories || []).length > 0 ? (
-                                    <select value={r.subCategoryId} onChange={(e) => updateRow(r.key, { subCategoryId: e.target.value })} className={inputCls}>
+                                {!open && (parts.length > 0 || needPick || canFill) && (
+                                    <div className="flex items-center justify-between gap-2">
+                                        <button type="button" onClick={() => toggleOpen(r.key)} className={`flex-1 min-w-0 text-left text-[11px] truncate ${needPick ? 'text-orange-500' : 'text-gray-500'}`}>
+                                            {needPick ? '多人分帳：點此選擇分攤的人' : parts.join(' ・ ')}
+                                        </button>
+                                        {canFill && <button type="button" onClick={() => fillRemaining(r.key)} className="shrink-0 text-[11px] px-2 py-0.5 rounded-full border border-gray-200 text-gray-500">帶入剩餘</button>}
+                                    </div>
+                                )}
+                                {open && (
+                                <>
+                                {cat && (cat.subCategories || []).length > 0 && (
+                                    <select value={r.subCategoryId} onChange={(e) => updateRow(r.key, { subCategoryId: e.target.value })} className={inputCls + ' !py-2'}>
                                         <option value="">子分類（選填）</option>
-                                        {c.subCategories.map(sc => <option key={sc.id} value={sc.id}>{sc.name}</option>)}
+                                        {cat.subCategories.map(sc => <option key={sc.id} value={sc.id}>{sc.name}</option>)}
                                     </select>
-                                ) : null; })()}
+                                )}
                                 <div className="flex justify-between items-center">
                                     <label className="text-[11px] text-gray-400 flex items-center gap-1">
                                         分帳：
@@ -8191,7 +8223,7 @@ const ReceiptSplitPanel = ({ accounts, categories, renderTabs, onClose }) => {
                                         <button onClick={() => fillRemaining(r.key)} className="text-[11px] px-2.5 py-1 rounded-full border border-gray-200 text-gray-500 hover:bg-gray-50 transition">帶入剩餘金額</button>
                                     )}
                                 </div>
-                                {(r.mode || mode) === 'multi' && (
+                                {eff === 'multi' && (
                                     <div className="bg-[#F9F9F9] rounded-lg px-2.5 py-2 space-y-1.5">
                                         <div className="flex flex-wrap gap-1.5 items-center">
                                             <span className="text-[11px] text-gray-400">分攤的人</span>
@@ -8222,8 +8254,11 @@ const ReceiptSplitPanel = ({ accounts, categories, renderTabs, onClose }) => {
                                         )}
                                     </div>
                                 )}
+                                </>
+                                )}
                             </div>
-                        ))}
+                            );
+                        })}
                     </div>
                     <button onClick={addRow} className="mt-2.5 w-full py-2 rounded-lg border border-dashed border-gray-300 text-sm text-gray-500 hover:bg-gray-50 transition">＋ 新增分類</button>
                 </div>
@@ -8240,7 +8275,7 @@ const ReceiptSplitPanel = ({ accounts, categories, renderTabs, onClose }) => {
                 <div className="grid grid-cols-4 gap-1.5">
                     {[['AC','AC'],['⌫','back'],['00','00'],['÷','/'],['7','7'],['8','8'],['9','9'],['×','*'],['4','4'],['5','5'],['6','6'],['-','-'],['1','1'],['2','2'],['3','3'],['+','+'],['0','0'],['.','.'],['=','='],['下一欄','NEXT']].map(([disp, val]) => (
                         <button key={val} type="button" onClick={() => press(val)}
-                            className={`rounded-lg font-light h-11 flex items-center justify-center muji-button numpad-key ${val === 'NEXT' ? 'bg-[#333] text-white text-sm' : 'bg-[#F9F9F9] text-[#333] text-lg'}`}>
+                            className={`rounded-lg font-light h-10 flex items-center justify-center muji-button numpad-key ${val === 'NEXT' ? 'bg-[#333] text-white text-sm' : 'bg-[#F9F9F9] text-[#333] text-lg'}`}>
                             {disp}
                         </button>
                     ))}
