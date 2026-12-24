@@ -3789,15 +3789,17 @@ const ReportsView = ({ onBack, initialTab, onOpenCashflow }) => {
 
         // v5.97：改呼叫共用函式 calcPendingFixedCommitment（與 HomeView 的「剩餘預算」同一份計算），避免兩處漂移
         const pendingFixed = calcPendingFixedCommitment(recurringItems, accounts, selectedMonth);
-        const totalFixedCommitment = billedFixed + pendingFixed;
-        const disposableIncome = income - totalFixedCommitment;
-        const flexibleExpense = Math.max(0, expense - billedFixed);
-        const remainingDisposable = disposableIncome - flexibleExpense;
+        // v5.133：貸款月付等固定轉帳不列支出，但同樣佔用本月可用額度；入帳前後都扣，額度不會跳動
+        const { billed: billedTransfer, pending: pendingTransfer } = calcFixedTransferCommitment(txs, recurringItems, accounts, selectedMonth);
+        const billedCommitment = billedFixed + billedTransfer;
+        const pendingCommitment = pendingFixed + pendingTransfer;
+        const totalFixedCommitment = billedCommitment + pendingCommitment;
+        const remainingDisposable = (income - expense) - billedTransfer - pendingCommitment;
 
         return { expense, income, net: income-expense, avgDaily, expenseCount, dailyExpense, projectExpense,
                  savingsRate, expenseDiff, prevExpense, label: `${yr}/${mo}月`,
                  incomeDiff, netWorthDiff, avgPerExpense, maxExpenseTx, maxExpenseCat, catBreakdown,
-                 billedFixed, pendingFixed, totalFixedCommitment, disposableIncome, flexibleExpense, remainingDisposable };
+                 billedCommitment, pendingCommitment, billedTransfer, fixedTransfer: billedTransfer + pendingTransfer, totalFixedCommitment, remainingDisposable };
     }, [transactions, categories, selectedMonth, nwHistory, recurringItems, accounts]);
 
     // 未來30天現金流預測（v5.97 原在首頁，v5.98 原本 AssetsView 的完整入口卡也併入這裡）——只在瀏覽當月時顯示，
@@ -3995,21 +3997,20 @@ const ReportsView = ({ onBack, initialTab, onOpenCashflow }) => {
                                     <span className="text-base font-semibold text-[#333] tabular-nums">${formatMoney(monthlyReport.totalFixedCommitment)}</span>
                                 </div>
                                 <div className="space-y-1 text-[11px] pt-1 border-t border-gray-100">
-                                    <div className="flex justify-between"><span className="text-gray-400">已入帳</span><span className="text-gray-600 tabular-nums">${formatMoney(monthlyReport.billedFixed)}</span></div>
-                                    <div className="flex justify-between"><span className="text-gray-400">本月待扣</span><span className="text-gray-600 tabular-nums">${formatMoney(monthlyReport.pendingFixed)}</span></div>
+                                    <div className="flex justify-between"><span className="text-gray-400">已入帳</span><span className="text-gray-600 tabular-nums">${formatMoney(monthlyReport.billedCommitment)}</span></div>
+                                    <div className="flex justify-between"><span className="text-gray-400">本月待扣</span><span className="text-gray-600 tabular-nums">${formatMoney(monthlyReport.pendingCommitment)}</span></div>
+                                    {monthlyReport.fixedTransfer > 0 && (
+                                        <div className="flex justify-between"><span className="text-gray-400">其中固定轉帳（貸款月付等，不列支出）</span><span className="text-gray-600 tabular-nums">${formatMoney(monthlyReport.fixedTransfer)}</span></div>
+                                    )}
                                 </div>
                             </div>
 
                             {/* 本月剩餘額度（次要強調卡，呼應資產負債表的代墊調和/借還款卡片的大字重點）
-                                v5.99 二次調整：副標改用「淨結餘－本月待扣」取代「可支配所得－彈性支出」——
-                                兩者數學上恆等（disposableIncome-flexibleExpense = income-totalFixedCommitment-(expense-billedFixed)
-                                = (income-expense)-pendingFixed = net-pendingFixed），但 net/pendingFixed 已經分別顯示在
-                                上方「淨結餤」hero 與「固定義務」卡的「本月待扣」子項裡，不需要額外顯示 disposableIncome/
-                                flexibleExpense 這兩個沒有其他用途的中繼值，副標改用使用者已經看過的數字來源會更好理解 */}
+                                v5.133：＝淨結餘－已付固定轉帳－本月待扣；副標列出的各項相減必等於右側數字 */}
                             <div className="muji-card p-3 flex items-center justify-between gap-2">
                                 <div>
                                     <div className="text-[10px] text-gray-400 uppercase tracking-widest mb-0.5">本月剩餘額度</div>
-                                    <div className="text-[11px] text-gray-400">淨結餘 ${formatMoney(monthlyReport.net)} － 本月待扣 ${formatMoney(monthlyReport.pendingFixed)}</div>
+                                    <div className="text-[11px] text-gray-400">淨結餘 ${formatMoney(monthlyReport.net)} {monthlyReport.billedTransfer > 0 && `－ 已付固定轉帳 $${formatMoney(monthlyReport.billedTransfer)} `}－ 本月待扣 ${formatMoney(monthlyReport.pendingCommitment)}</div>
                                 </div>
                                 <div className={`text-lg font-bold tabular-nums shrink-0 ${monthlyReport.remainingDisposable>=0?'text-[#5CB85C]':'text-red-500'}`}>
                                     {monthlyReport.remainingDisposable>=0?'+':''}${formatMoney(monthlyReport.remainingDisposable)}
@@ -5230,7 +5231,7 @@ const HomeView = React.memo(({ onEditTransaction, onOpenFinancialCenter }) => {
             .filter(t => t.type === 'expense' && !(t.tags||[]).includes('#代購') && !(t.tags||[]).includes('#調整') && !t.excludeFromBudget)
             .reduce((sum, t) => sum + (t.splitMyShare !== undefined ? t.splitMyShare : ((t.payer === 'me' || (t.tags||[]).includes('#分帳')) ? Math.round(t.amount / 2) : t.amount)), 0);
         const ym = `${currentYear}-${String(currentMonth).padStart(2, '0')}`;
-        const pendingFixed = calcPendingFixedCommitment(recurringItems, accounts, ym);
+        const pendingFixed = calcPendingFixedCommitment(recurringItems, accounts, ym, true);
         return { total: totalBudget, remaining: totalBudget - spent - pendingFixed };
     }, [categories, monthTransactions, currentYear, currentMonth, recurringItems, accounts, budgetCarryMap]);
 
@@ -10009,33 +10010,68 @@ const calcFixedTransferRemaining = (recurringItems, accounts) => {
     return { total: sumOf(items), items, proxyTotal: sumOf(proxyItems), proxyItems,
              noPeriodProxyItems, noPeriodMonthlyTotal: noPeriodProxyItems.reduce((s, x) => s + x.monthly, 0) };
 };
+// 週期項目在指定月份是否「已排定但尚未入帳」（v5.133 抽出，待扣支出與固定轉帳共用）。過去月份沒有「待扣」概念，一律 false
+const isRecurringPendingInMonth = (item, targetMonth) => {
+    const now = new Date();
+    const currentYm = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    if (targetMonth < currentYm) return false;
+    if (item.active === false) return false;
+    if (item.startDate && item.startDate > targetMonth) return false;
+    if (item.totalPeriods && (item.executedPeriods || 0) >= item.totalPeriods) return false;
+    if (item.skipUntil === targetMonth) return false;
+    return item.lastGeneratedMonth !== targetMonth; // 本月已自動入帳過者不再算待扣
+};
+// 週期項目下一期金額（含利息；最後一期採 lastPeriodAmount）
+const calcNextPeriodAmount = (item) => {
+    const isLastPeriod = item.totalPeriods && (item.executedPeriods || 0) + 1 === item.totalPeriods;
+    const base = (isLastPeriod && item.lastPeriodAmount != null) ? Number(item.lastPeriodAmount) : Number(item.amount);
+    return base + Number(item.interest || 0);
+};
 // 本月（或指定月份）尚未自動入帳、但已排定的「剛性義務／信用卡分期」預定扣款額（個人實質負擔，已依分攤
 // 比例折算）。供 ReportsView.monthlyReport 的 pendingFixed 與 HomeView 的「剩餘預算」共用，避免同一條
 // 業務規則各寫一份而之後漂移（v5.97）。targetMonth 早於目前月份時視為 0（過去月份沒有「待扣」這個概念）
-const calcPendingFixedCommitment = (recurringItems, accounts, targetMonth) => {
-    const now = new Date();
-    const currentYm = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-    if (targetMonth < currentYm) return 0;
+// v5.133：只計「支出」型週期——收入（如週期薪水）不是待扣款；轉帳改由 calcFixedTransferCommitment 處理
+// （轉帳入帳後不會變成支出，若算進這裡，入帳當下額度會憑空回升）。
+// forBudget（選用）：首頁「剩餘預算」傳 true，排除「不計入預算」的項目，與已花費的口徑一致
+const calcPendingFixedCommitment = (recurringItems, accounts, targetMonth, forBudget = false) => {
     let pendingFixed = 0;
     (recurringItems || []).forEach(item => {
-        if (item.active === false) return;
-        if (item.startDate && item.startDate > targetMonth) return;
-        if (item.totalPeriods && (item.executedPeriods || 0) >= item.totalPeriods) return;
-        if (item.skipUntil === targetMonth) return;
-        if (item.lastGeneratedMonth === targetMonth) return; // 本月已自動入帳過，算進 billedFixed，非 pendingFixed
+        if ((item.type || 'expense') !== 'expense') return;
+        if (forBudget && item.excludeFromBudget) return;
+        if (!isRecurringPendingInMonth(item, targetMonth)) return;
         const acc = (accounts || []).find(a => a.id === item.accountId);
         const isCardInstallment = item.totalPeriods > 0 && acc?.type === 'liability';
         if (!item.isFixedObligation && !isCardInstallment) return;
         if (item.payer === 'other') return; // 對方墊付全額，非我的負擔
 
-        const nextExecutedCount = (item.executedPeriods || 0) + 1;
-        const isLastPeriod = item.totalPeriods && nextExecutedCount === item.totalPeriods;
-        const baseAmount = (isLastPeriod && item.lastPeriodAmount != null) ? Number(item.lastPeriodAmount) : Number(item.amount);
-        const totalAmount = baseAmount + Number(item.interest || 0);
+        const totalAmount = calcNextPeriodAmount(item);
         const personalAmount = item.payer === 'advance' ? 0 : item.payer === 'me' ? Math.round(totalAmount / 2) : totalAmount;
         pendingFixed += personalAmount;
     });
     return pendingFixed;
+};
+// 每月固定轉帳（貸款月付、就學貸款等，v5.133）：不是支出但錢確實會離開可用現金，供損益表「本月剩餘額度」使用。
+// 已入帳(billed)與待扣(pending)用同一套條件，入帳前後合計不變。條件：轉入貸款帳戶，或標記為固定剛性負擔；
+// 排除：信用卡轉出（代刷/代墊，待收回）、轉入信用卡（繳卡費，消費當下已列支出，再扣會重複）
+const calcFixedTransferCommitment = (transactions, recurringItems, accounts, targetMonth) => {
+    const typeOf = (id) => (accounts || []).find(a => a.id === id)?.type;
+    const qualifies = (x, isFixed) => {
+        const target = typeOf(x.targetAccountId);
+        if (typeOf(x.accountId) === 'liability' || target === 'liability') return false;
+        return target === 'loan' || isFixed;
+    };
+    const billed = (transactions || []).filter(t => t.type === 'transfer' && t.recurringId &&
+        (t.date || '').startsWith(targetMonth) &&
+        // 舊交易沒有 isFixedObligation 欄位時視為固定，與損益表 isFixedTx 的舊資料規則一致
+        qualifies(t, t.isFixedObligation !== false)
+    ).reduce((s, t) => s + Number(t.amount || 0), 0);
+    const pending = (recurringItems || []).filter(item => item.type === 'transfer' &&
+        isRecurringPendingInMonth(item, targetMonth) &&
+        // 帳戶不存在（如貸款未指定扣款帳戶）時 checkRecurring 不會入帳，不列待扣
+        typeOf(item.accountId) && typeOf(item.targetAccountId) &&
+        qualifies(item, !!item.isFixedObligation)
+    ).reduce((s, item) => s + calcNextPeriodAmount(item), 0);
+    return { billed, pending };
 };
 // 私人借還款（DebtManager／mm_debts）按聯絡人彙總的未結清淨額——debtReceivable 加總對方欠我（net>0）的部分，
 // debtPayable 加總我欠對方（net<0）的部分；重用既有 DEBT_KIND_META 正負號慣例（跟 debtNet／DebtManager 同一套規則）。
