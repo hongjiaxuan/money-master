@@ -30,7 +30,7 @@
 - **開啟方式**：瀏覽器直接開啟，無需伺服器
 - **設計風格**：無印良品 Muji 極簡風（全淺色 6 主題，已無深色模式）
 - **語言**：繁體中文介面
-- **SW 版本**：`money-master-v5.135`（sw.js）
+- **SW 版本**：`money-master-v5.136`（sw.js）
 
 ## 技術棧
 | 技術 | 版本 | 用途 |
@@ -412,8 +412,8 @@ SplitManager 分帳卡片：系統標籤以功能徽章顯示，非系統自訂�
 
 ### CashflowView（現金流預測）— v5.98 起由 ReportsView 損益表 Tab 入口開啟（`activeTab: 'cashflow'` 子頁，`onBack` 回到 `'reports'`；v5.54~v5.97 曾由 AssetsView 入口開啟，已移除）
 - 投影未來 30/60 天週期帳單/分期：鏡射 checkRecurring 語義（active/startDate/totalPeriods/skipUntil/lastGeneratedMonth/lastPeriodAmount/interest/targetDay=min(day,月底)），**只列今天之後**（今天以前開 App 會自動入帳）
-- 摘要 3 卡（預計支出/收入/淨影響，transfer 不計入）+ 依日期分組清單（分期註記 n/總期、常態續繳標「估」）
-- 信用卡應繳（參考）獨立卡：dueDay 落在區間的 liability，金額用已出帳演算法（同 repayModal），不併入合計
+- v5.136 起改為「存款水位」：`computeCashRunway` 從現金＋銀行存款合計起算，逐日加減週期收支、轉帳與信用卡應繳，顯示最低存款金額/日期與首次不足日；損益表入口卡共用同一函式。不分帳戶（首頁多帳戶現金流規劃已否決）
+- 口徑：刷卡週期支出併入對應帳單、繳款日才扣；週期轉帳繳卡費會沖減應繳；對方墊付不扣；未設繳款日的卡另列提示
 - 純唯讀，不產生交易、不動 handler
 
 ### AssetsView（資產）
@@ -545,9 +545,9 @@ git push -f origin gh-pages
 ```
 
 ### sw.js 版本號規則
-每次更新 `index.html` 時同步遞增，目前為 `v5.135`：
+每次更新 `index.html` 時同步遞增，目前為 `v5.136`：
 ```js
-const CACHE_NAME = 'money-master-v5.135';
+const CACHE_NAME = 'money-master-v5.136';
 ```
 > 版本號不變 → Service Worker 不更新 → 使用者看到舊版
 

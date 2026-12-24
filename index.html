@@ -3815,8 +3815,8 @@ const ReportsView = ({ onBack, initialTab, onOpenCashflow }) => {
         const now = new Date();
         const currentYm = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
         if (selectedMonth !== currentYm) return null;
-        return computeCashflowProjection(recurringItems, 30);
-    }, [selectedMonth, recurringItems]);
+        return computeCashRunway(accounts, transactions, recurringItems, 30);
+    }, [selectedMonth, recurringItems, accounts, transactions]);
 
     // 年度報表資料
     const yearData = useMemo(() => {
@@ -4106,26 +4106,24 @@ const ReportsView = ({ onBack, initialTab, onOpenCashflow }) => {
                                             </div>
                                             <div className="flex items-end justify-between">
                                                 <div>
-                                                    <div className="text-[10px] text-gray-400">預計支出</div>
-                                                    <div className="text-sm font-bold text-[#333]">${formatMoney(cashflowPreview30.expense)}</div>
+                                                    <div className="text-[10px] text-gray-400">存款流出</div>
+                                                    <div className="text-sm font-bold text-[#333]">${formatMoney(cashflowPreview30.outflow)}</div>
                                                 </div>
-                                                {cashflowPreview30.income > 0 && (
-                                                    <div className="text-right">
-                                                        <div className="text-[10px] text-gray-400">預計收入</div>
-                                                        <div className="text-sm font-bold text-[#5CB85C]">${formatMoney(cashflowPreview30.income)}</div>
-                                                    </div>
-                                                )}
                                                 <div className="text-right">
-                                                    <div className="text-[10px] text-gray-400">淨影響</div>
-                                                    <div className={`text-sm font-bold ${cashflowPreview30.net >= 0 ? 'text-[#5CB85C]' : 'text-red-500'}`}>{cashflowPreview30.net >= 0 ? '+' : '-'}${formatMoney(Math.abs(cashflowPreview30.net))}</div>
+                                                    <div className="text-[10px] text-gray-400">存款流入</div>
+                                                    <div className="text-sm font-bold text-[#5CB85C]">${formatMoney(cashflowPreview30.inflow)}</div>
+                                                </div>
+                                                <div className="text-right">
+                                                    <div className="text-[10px] text-gray-400">最低存款{cashflowPreview30.minDate ? `（${cashflowPreview30.minDate.slice(5).replace('-', '/')}）` : '（今天）'}</div>
+                                                    <div className={`text-sm font-bold ${cashflowPreview30.min >= 0 ? 'text-[#333]' : 'text-red-500'}`}>{cashflowPreview30.min < 0 ? '-' : ''}${formatMoney(Math.abs(cashflowPreview30.min))}</div>
                                                 </div>
                                             </div>
-                                            <div className="flex justify-center items-center gap-1 text-xs text-gray-400 mt-3 pt-2 border-t border-gray-100">看 30／60 天明細與信用卡應繳 <Icon name="chevronRight" size={10}/></div>
+                                            <div className="flex justify-center items-center gap-1 text-xs text-gray-400 mt-3 pt-2 border-t border-gray-100">看 30／60 天每日存款變化 <Icon name="chevronRight" size={10}/></div>
                                         </React.Fragment>
                                     ) : (
                                         <React.Fragment>
                                             <div className="text-[10px] text-gray-400 uppercase tracking-widest mb-2">現金流預測</div>
-                                            <div className="text-xs text-gray-400 text-center py-1">未來 30 天沒有已排定的週期收支</div>
+                                            <div className="text-xs text-gray-400 text-center py-1">未來 30 天沒有已排定的收支</div>
                                             <div className="flex justify-center items-center gap-1 text-xs text-gray-400 mt-2">開啟預測 <Icon name="chevronRight" size={10}/></div>
                                         </React.Fragment>
                                     )}
@@ -10121,7 +10119,7 @@ const computeCashflowProjection = (recurringItems, horizon) => {
         if (item.isRecurringAnnual) remaining = Infinity; // 常態續繳視為無限延續（估）
         if (remaining <= 0) return;
         let executed = item.executedPeriods || 0;
-        for (let m = 0; m <= 2 && remaining > 0; m++) {
+        for (let m = 0; m <= 3 && remaining > 0; m++) {
             const d = new Date(today.getFullYear(), today.getMonth() + m, 1);
             const monthKey = `${d.getFullYear()}-${pad(d.getMonth()+1)}`;
             if (item.startDate && item.startDate > monthKey) continue;
@@ -10140,7 +10138,7 @@ const computeCashflowProjection = (recurringItems, horizon) => {
                 date: dateStr, name: item.name,
                 amount: base + Number(item.interest || 0),
                 type: item.type || 'expense',
-                accountId: item.accountId, targetAccountId: item.targetAccountId,
+                accountId: item.accountId, targetAccountId: item.targetAccountId, payer: item.payer,
                 period: item.totalPeriods ? `${executed}/${item.totalPeriods}` : null,
                 annual: !!item.isRecurringAnnual
             });
@@ -10148,52 +10146,109 @@ const computeCashflowProjection = (recurringItems, horizon) => {
         }
     });
     events.sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
-    const expense = events.filter(e => e.type === 'expense').reduce((s, e) => s + e.amount, 0);
-    const income = events.filter(e => e.type === 'income').reduce((s, e) => s + e.amount, 0);
-    const groups = [];
-    events.forEach(e => {
-        const last = groups[groups.length - 1];
-        if (last && last.date === e.date) last.items.push(e);
-        else groups.push({ date: e.date, items: [e] });
+    return events;
+};
+// 存款水位預測（v5.136）：從目前「現金＋銀行」存款合計起算，逐日加減已排定的收支、轉帳與信用卡應繳，找出最低水位。
+// 供 CashflowView 與損益表入口卡共用。純唯讀。只算所有存款合計、不分帳戶（首頁多帳戶現金流規劃已否決）。口徑：
+//  - 刷卡的週期支出當天不扣存款，併入對應帳單、於繳款日一次扣，避免重複計算
+//  - 週期轉帳繳卡費：轉帳日扣存款，並沖減其後的應繳金額
+//  - 對方墊付(payer:'other')不動我的存款；帳戶已不存在者 checkRecurring 不會入帳，一律不計
+//  - 沒設繳款日的卡無法排入日期，列在 unscheduledCards 由畫面提示
+const computeCashRunway = (accounts, transactions, recurringItems, horizon) => {
+    const today = new Date();
+    const pad = (n) => String(n).padStart(2, '0');
+    const fmt = (d) => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
+    const todayStr = fmt(today);
+    const endStr = fmt(new Date(today.getFullYear(), today.getMonth(), today.getDate() + horizon));
+    const accs = accounts || [];
+    const typeOf = (id) => accs.find(a => a.id === id)?.type;
+    const isCash = (id) => { const t = typeOf(id); return t === 'cash' || t === 'bank'; };
+    const isCard = (id) => typeOf(id) === 'liability';
+
+    // 1. 週期項目對存款的影響(cash)，以及對信用卡的新增消費／繳款
+    const cardCharges = [], cardPayments = []; // {accId, date, amount}
+    const items = computeCashflowProjection(recurringItems, horizon).map(e => {
+        const { accountId: src, targetAccountId: tgt, amount, date } = e;
+        const none = (hint) => ({ ...e, cash: 0, hint });
+        if (e.payer === 'other') return none('對方墊付，不扣存款');
+        if (!typeOf(src) || (e.type === 'transfer' && !typeOf(tgt))) return none('帳戶不存在，不會入帳');
+        if (e.type === 'transfer') {
+            if (isCard(src)) cardCharges.push({ accId: src, date, amount });
+            if (isCard(tgt)) cardPayments.push({ accId: tgt, date, amount });
+            const cash = (isCash(tgt) ? amount : 0) - (isCash(src) ? amount : 0);
+            return cash !== 0 ? { ...e, cash } : none(isCash(src) ? '存款互轉，合計不變' : isCard(src) ? '刷卡，繳卡費時扣' : '不影響存款');
+        }
+        const sign = e.type === 'income' ? 1 : -1;
+        if (isCard(src)) { cardCharges.push({ accId: src, date, amount: -sign * amount }); return none(sign < 0 ? '刷卡，繳卡費時扣' : '抵減卡費'); }
+        return isCash(src) ? { ...e, cash: sign * amount } : none('不影響存款');
     });
-    return { groups, count: events.length, expense, income, net: income - expense };
+
+    // 2. 信用卡應繳：繳款日對應到已出帳那期列「已出帳餘額」，之後各期列「未出帳累計＋該期內已排定的刷卡」（標估）
+    const unscheduledCards = [];
+    accs.filter(a => a.type === 'liability').forEach(acc => {
+        const charges = cardCharges.filter(c => c.accId === acc.id);
+        if (!acc.dueDay) {
+            if (acc.balance < 0 || charges.length > 0) unscheduledCards.push(acc.name);
+            return;
+        }
+        const payments = cardPayments.filter(c => c.accId === acc.id);
+        const lastBill = getPrevBillDate(acc, 0, today); // 沒設結帳日為 null：視同全部欠款於下個繳款日到期
+        const billed = calcCardBilledAmount(acc, transactions || [], today);
+        let remaining = Math.max(0, -acc.balance);  // 尚未排入繳款日的現有欠款
+        let credit = Math.max(0, acc.balance);      // 溢繳或週期轉帳已繳、可沖抵後續應繳的金額
+        let prevDue = '', prevCover = '';
+        for (let m = 0; m <= 3; m++) { // 1/31 起算 60 天會跨到第 4 個月
+            const daysInMonth = new Date(today.getFullYear(), today.getMonth() + m + 1, 0).getDate();
+            const due = new Date(today.getFullYear(), today.getMonth() + m, Math.min(acc.dueDay, daysInMonth));
+            const dueStr = fmt(due);
+            if (dueStr < todayStr) continue;
+            if (dueStr > endStr) break;
+            const cover = lastBill ? getPrevBillDate(acc, 0, due) : dueStr; // 這個繳款日對應的結帳日
+            let amount, estimated = false;
+            if (lastBill && cover <= lastBill) {
+                amount = billed;
+            } else {
+                // 已出帳那期的繳款日若已過而仍有餘額，remaining 仍含該餘額，會併入這期不致漏掉
+                const newCharges = charges.filter(c => c.date > prevCover && c.date <= cover).reduce((s, c) => s + c.amount, 0);
+                amount = remaining + newCharges;
+                estimated = !!lastBill || newCharges !== 0;
+                prevCover = cover;
+            }
+            remaining = Math.max(0, remaining - amount);
+            credit += payments.filter(p => p.date > prevDue && p.date <= dueStr).reduce((s, p) => s + p.amount, 0);
+            prevDue = dueStr;
+            if (amount < 0) { credit -= amount; amount = 0; }
+            const used = Math.min(credit, amount);
+            credit -= used;
+            amount -= used;
+            if (amount > 0) items.push({ date: dueStr, name: `${acc.name} 應繳`, type: 'cardDue', amount, cash: -amount, estimated });
+        }
+    });
+
+    // 3. 逐日累計（以每日結束時的合計判斷最低水位）
+    items.sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
+    const start = accs.filter(a => isCash(a.id)).reduce((s, a) => s + (a.balance || 0), 0);
+    const groups = [];
+    let balance = start, inflow = 0, outflow = 0;
+    items.forEach(e => {
+        balance += e.cash;
+        if (e.cash > 0) inflow += e.cash; else outflow -= e.cash;
+        const last = groups[groups.length - 1];
+        if (last && last.date === e.date) { last.items.push(e); last.balance = balance; }
+        else groups.push({ date: e.date, items: [e], balance });
+    });
+    let min = start, minDate = null; // minDate 為 null＝今天就是最低點
+    groups.forEach(g => { if (g.balance < min) { min = g.balance; minDate = g.date; } });
+    const firstShort = start < 0 ? todayStr : (groups.find(g => g.balance < 0) || {}).date || null;
+    return { start, end: balance, inflow, outflow, min, minDate, firstShort, groups, count: items.length, unscheduledCards };
 };
 const CashflowView = ({ onBack }) => {
     const { recurringItems, accounts, transactions } = React.useContext(DataContext);
     const [horizon, setHorizon] = useState(30); // 30 | 60 天
 
-    const projection = useMemo(() => computeCashflowProjection(recurringItems, horizon), [recurringItems, horizon]);
-
-    // 信用卡應繳（參考）：dueDay 落在區間內者，金額用已出帳估算（同 repayModal 演算法）；繳費屬轉帳，不併入上方收支合計
-    const cardDues = useMemo(() => {
-        const today = new Date();
-        const pad = (n) => String(n).padStart(2, '0');
-        const list = [];
-        (accounts || []).filter(a => a.type === 'liability' && a.dueDay && a.balance < 0).forEach(acc => {
-            for (let m = 0; m <= 2; m++) {
-                const d = new Date(today.getFullYear(), today.getMonth() + m, 1);
-                const daysInMonth = new Date(d.getFullYear(), d.getMonth()+1, 0).getDate();
-                const dueDate = new Date(d.getFullYear(), d.getMonth(), Math.min(acc.dueDay, daysInMonth));
-                const diffDays = Math.round((dueDate - today) / 86400000);
-                if (diffDays <= 0) continue;
-                if (diffDays > horizon) break;
-                // v5.135：先判斷這個繳款日對應哪一期帳單。已出帳那期列「已出帳餘額」（已繳清為 0 就跳過）；
-                // 下一期尚未出帳，列目前累計並標「估」，不再把未出帳消費當成本期應繳
-                const dateStr = `${dueDate.getFullYear()}-${pad(dueDate.getMonth()+1)}-${pad(dueDate.getDate())}`;
-                const billed = calcCardBilledAmount(acc, transactions, today);
-                const isNextBill = acc.billDay && getPrevBillDate(acc, 0, dueDate) > getPrevBillDate(acc, 0, today);
-                if (isNextBill) {
-                    // 本期已列過就只列未出帳；本期繳款日已過而仍有餘額時，一併列入避免漏掉
-                    const amount = list.some(c => c.accId === acc.id) ? Math.abs(acc.balance) - billed : Math.abs(acc.balance);
-                    if (amount > 0) list.push({ accId: acc.id, name: acc.name, date: dateStr, amount, estimated: true });
-                    break;
-                }
-                if (billed > 0) list.push({ accId: acc.id, name: acc.name, date: dateStr, amount: billed });
-                if (!acc.billDay) break;
-            }
-        });
-        return list.sort((a, b) => a.date < b.date ? -1 : 1);
-    }, [accounts, transactions, horizon]);
+    const runway = useMemo(() => computeCashRunway(accounts, transactions, recurringItems, horizon), [accounts, transactions, recurringItems, horizon]);
+    const md = (d) => d.slice(5).replace('-', '/');
+    const signed = (v) => `${v < 0 ? '-' : ''}$${formatMoney(Math.abs(v))}`;
 
     const accName = (id) => { const a = accounts.find(x => x.id === id); return a ? a.name : '—'; };
 
@@ -10211,37 +10266,37 @@ const CashflowView = ({ onBack }) => {
                 </div>
             </div>
             <div className="flex-1 overflow-y-auto p-4 pb-24">
-            <div className="grid grid-cols-3 gap-2 mb-2 shrink-0 text-center">
-                <div className="muji-card p-3"><div className="text-[10px] text-gray-400 mb-0.5">預計支出</div><div className="text-sm font-bold text-[#333]">${formatMoney(projection.expense)}</div></div>
-                <div className="muji-card p-3"><div className="text-[10px] text-gray-400 mb-0.5">預計收入</div><div className="text-sm font-bold text-[#5CB85C]">${formatMoney(projection.income)}</div></div>
-                <div className="muji-card p-3"><div className="text-[10px] text-gray-400 mb-0.5">淨影響</div><div className={`text-sm font-bold ${projection.net >= 0 ? 'text-[#5CB85C]' : 'text-red-500'}`}>{projection.net >= 0 ? '+' : '-'}${formatMoney(Math.abs(projection.net))}</div></div>
+            <div className="muji-card p-4 mb-2 text-center">
+                <div className="text-[10px] text-gray-400 mb-1">最低存款{runway.minDate ? `・${md(runway.minDate)}` : '・今天'}</div>
+                <div className={`text-2xl font-bold tabular-nums ${runway.min >= 0 ? 'text-[#333]' : 'text-red-500'}`}>{signed(runway.min)}</div>
+                <div className={`text-xs mt-1 ${runway.firstShort ? 'text-red-500 font-medium' : 'text-gray-400'}`}>
+                    {runway.firstShort ? `${md(runway.firstShort)} 起存款不足，最多短缺 $${formatMoney(-runway.min)}` : `未來 ${horizon} 天已排定的收支都付得出來`}
+                </div>
+                <div className="text-[11px] text-gray-400 mt-2 pt-2 border-t border-gray-100">目前存款 {signed(runway.start)}　→　{horizon} 天後 {signed(runway.end)}</div>
             </div>
-            <p className="text-[10px] text-gray-300 mb-3 shrink-0 pl-1">僅含已設定的週期帳單／分期；已到期未入帳者將於開啟 App 時自動入帳。轉帳與信用卡繳費不計入收支合計。</p>
+            <div className="grid grid-cols-2 gap-2 mb-2 text-center">
+                <div className="muji-card p-3"><div className="text-[10px] text-gray-400 mb-0.5">存款流入</div><div className="text-sm font-bold text-[#5CB85C]">${formatMoney(runway.inflow)}</div></div>
+                <div className="muji-card p-3"><div className="text-[10px] text-gray-400 mb-0.5">存款流出</div><div className="text-sm font-bold text-[#333]">${formatMoney(runway.outflow)}</div></div>
+            </div>
+            <p className="text-[10px] text-gray-400 mb-3 pl-1">存款＝現金＋銀行帳戶合計，不含投資。只計已設定的週期項目與信用卡應繳，未含日常花費與尚未收回的代墊款，實際餘額會有出入。</p>
+            {runway.unscheduledCards.length > 0 && <p className="text-[11px] text-red-500 mb-3 pl-1">未設定繳款日，卡費未計入：{runway.unscheduledCards.join('、')}</p>}
             <div className="space-y-3">
-                {cardDues.length > 0 && (
-                    <div className="muji-card p-3 space-y-1.5">
-                        <div className="text-[10px] text-gray-400 uppercase tracking-widest mb-1">信用卡應繳（參考，未計入合計）</div>
-                        {cardDues.map(c => (
-                            <div key={c.name + c.date} className="flex justify-between items-center text-xs">
-                                <span className="text-[#333]">{c.name}<span className="text-gray-300 ml-1.5">{c.date.slice(5)} 截止{c.estimated ? '・未出帳，估' : ''}</span></span>
-                                <span className="font-medium text-red-500">${formatMoney(c.amount)}</span>
-                            </div>
-                        ))}
-                    </div>
-                )}
-                {projection.count === 0 && <div className="text-center py-16 text-gray-400 text-sm">未來 {horizon} 天沒有已排定的週期收支<br/><span className="text-[11px]">在「設定 → 週期帳單／分期」新增後即可預測</span></div>}
-                {projection.groups.map(g => (
+                {runway.count === 0 && <div className="text-center py-16 text-gray-400 text-sm">未來 {horizon} 天沒有已排定的收支<br/><span className="text-[11px]">在「設定 → 週期帳單／分期」新增後即可預測</span></div>}
+                {runway.groups.map(g => (
                     <div key={g.date}>
-                        <div className="text-xs text-gray-400 font-medium mb-1.5 pl-1">{g.date.slice(5).replace('-', '/')}</div>
+                        <div className="flex justify-between text-xs text-gray-400 font-medium mb-1.5 px-1">
+                            <span>{md(g.date)}</span>
+                            <span className={`tabular-nums ${g.balance < 0 ? 'text-red-500' : ''}`}>存款剩 {signed(g.balance)}</span>
+                        </div>
                         <div className="space-y-2">
                             {g.items.map((e, i) => (
                                 <div key={g.date + i} className="muji-card p-3 flex items-center justify-between">
                                     <div className="min-w-0 flex-1">
-                                        <div className="text-sm text-[#333] truncate">{e.name}{e.period && <span className="text-[10px] text-gray-400 ml-1.5">({e.period}期)</span>}{e.annual && <span className="text-[10px] text-gray-300 ml-1.5">估</span>}</div>
-                                        <div className="text-xs text-gray-400 mt-0.5 truncate">{e.type === 'transfer' ? `${accName(e.accountId)} → ${accName(e.targetAccountId)}` : accName(e.accountId)}</div>
+                                        <div className="text-sm text-[#333] truncate">{e.name}{e.period && <span className="text-[10px] text-gray-400 ml-1.5">({e.period}期)</span>}{(e.annual || e.estimated) && <span className="text-[10px] text-gray-400 ml-1.5">估</span>}</div>
+                                        <div className="text-xs text-gray-400 mt-0.5 truncate">{e.type === 'cardDue' ? (e.estimated ? '信用卡繳款・尚未出帳' : '信用卡繳款・已出帳') : e.type === 'transfer' ? `${accName(e.accountId)} → ${accName(e.targetAccountId)}` : accName(e.accountId)}{e.hint && `・${e.hint}`}</div>
                                     </div>
-                                    <span className={`text-sm font-bold shrink-0 ml-2 ${e.type === 'income' ? 'text-[#5CB85C]' : e.type === 'transfer' ? 'text-gray-400' : 'text-[#333]'}`}>
-                                        {e.type === 'income' ? '+' : e.type === 'transfer' ? '' : '-'}${formatMoney(e.amount)}
+                                    <span className={`text-sm font-bold shrink-0 ml-2 ${e.cash > 0 ? 'text-[#5CB85C]' : e.cash < 0 ? 'text-[#333]' : 'text-gray-400'}`}>
+                                        {e.cash > 0 ? '+' : e.cash < 0 ? '-' : ''}${formatMoney(e.cash !== 0 ? Math.abs(e.cash) : e.amount)}
                                     </span>
                                 </div>
                             ))}
