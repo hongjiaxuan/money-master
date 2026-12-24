@@ -5,11 +5,9 @@
 分支與 main 的位置以 git 為準，不在此記錄
 **做到哪**：
 - v5.133～v5.137「財務口徑五修」已上線：剩餘額度、排除餘額調整、信用卡已出帳、現金流從存款起算、貸款拆本息（決策見 DECISIONS.md 115/12/24）
-- v5.138 財務安全兩指標、儲蓄目標每月應存、對方墊付待扣：是否已部署以 gh-pages 的 sw.js 版本為準
-**下一步／待使用者裁示**（取自舊條目，是否已處理未查證）：
-- 「新增項目」按鈕 3 種慣例、`RecurringManager` 清單未用 `.muji-card`：是否統一
-- v5.39 稽核第 7、8 項（快速記帳漏 `payer`、系統標籤清單不同步）
-- v5.110 的 IndexedDB 快取 Babel／全歷史掃描優化（index.html 內尚無 IndexedDB 程式碼）
+- v5.138 財務安全兩指標、儲蓄目標每月應存、對方墊付待扣：已上線
+- v5.139 編譯快取（開啟加速）、系統標籤單一清單、快速記帳補 `payer`、新增按鈕統一：是否已部署以 gh-pages 的 sw.js 版本為準
+**下一步**：目前沒有未處理的舊待辦
 
 ## 開工檢查（每個 session 第一步，先於讀狀態）
 > 目的：防「工作目錄的 index.html 漂移回舊版」被誤改／誤部署（見 LESSONS 115/07/04）。
@@ -27,13 +25,13 @@
 - **開啟方式**：瀏覽器直接開啟，無需伺服器
 - **設計風格**：無印良品 Muji 極簡風（全淺色 6 主題，已無深色模式）
 - **語言**：繁體中文介面
-- **SW 版本**：`money-master-v5.138`（sw.js）
+- **SW 版本**：`money-master-v5.139`（sw.js）
 
 ## 技術棧
 | 技術 | 版本 | 用途 |
 |------|------|------|
 | React | 18 (UMD CDN) | UI 框架 |
-| Babel Standalone | CDN | 瀏覽器即時編譯 JSX |
+| Babel Standalone | 7.26.4 CDN | 瀏覽器編譯 JSX；v5.139 起只在沒有編譯快取時才載入 |
 | Tailwind CSS | CDN | 樣式 |
 | Recharts | 2.12.7 | 圖表 |
 
@@ -42,6 +40,10 @@
 const { useState, useMemo, useEffect, useRef, useCallback } = React;
 ```
 > ⚠️ 新增 hook 使用前必須先加入此解構，否則頁面崩潰。
+
+**啟動流程（v5.139）**：`<script type="text/babel">` 不再由 Babel 自動執行，改由檔尾啟動程式處理——IndexedDB `mm_compile_cache` 內的原始碼與目前逐字相同就直接執行，否則載入 Babel 重新編譯並覆蓋快取。
+> ⚠️ 主程式是非同步啟動，執行時 `DOMContentLoaded`／`load` 可能已過，**不可只靠監聽這兩個事件**。
+> ⚠️ 換 Babel 版本要同步改三處：index.html 的 `BABEL_URL`、sw.js 的 `ASSETS_TO_CACHE` 與 `LIBRARY_URLS`，網址須逐字相同（含結尾斜線）。
 
 ## 檔案結構（由上至下）
 ```
@@ -374,8 +376,7 @@ mm_dismissed_bill_reminders（本機-only，v5.109，首頁帳單到期提醒彈
 ```
 
 ## 標籤系統
-**系統標籤**（功能性，TransactionModal 自動處理）：
-`#分帳 #代購 #應付 #代墊 #週期 #分期 #已結清 #調整`
+**系統標籤**（功能性，TransactionModal 自動處理）：唯一清單為 module 級常數 `SYSTEM_TAGS`（v5.139），記帳視窗、自訂標籤頁、分帳管理共用，新增時只改這一處
 
 **`#借貸`**：借還款追蹤連動的 transfer 交易識別用，由 handleSaveDebtEntry 產生，**不在** TransactionModal 的 SYSTEM_TAGS 清單（勿加入）。
 
@@ -546,9 +547,9 @@ git push -f origin gh-pages
 ```
 
 ### sw.js 版本號規則
-每次更新 `index.html` 時同步遞增，目前為 `v5.138`：
+每次更新 `index.html` 時同步遞增，目前為 `v5.139`：
 ```js
-const CACHE_NAME = 'money-master-v5.138';
+const CACHE_NAME = 'money-master-v5.139';
 ```
 > 版本號不變 → Service Worker 不更新 → 使用者看到舊版
 
