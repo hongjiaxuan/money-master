@@ -16,7 +16,7 @@
     
     <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
     <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
-    <script src="https://unpkg.com/@babel/standalone@7.26.4/babel.min.js"></script>
+    <!-- Babel 不在這裡載入：改由頁尾的啟動程式在「沒有編譯快取」時才載入（v5.139） -->
     <script src="https://unpkg.com/recharts@2.12.7/umd/Recharts.js"></script>
 
     <style>
@@ -500,6 +500,9 @@
             return paid >= months ? 0 : left;
         };
         const LOAN_INTEREST_CATEGORY = { id: 'loan_interest', name: '貸款利息', iconKey: 'circleDollar', color: '#A5A58D', budget: 0, subCategories: [] };
+        // 系統標籤唯一清單（v5.139，原本四處各寫一份、內容不同步）：記帳視窗、自訂標籤頁、分帳管理共用。
+        // #借貸 刻意不列入（由借還款模組自行管理，見 CLAUDE.md 標籤系統）
+        const SYSTEM_TAGS = ['#分帳','#代購','#應付','#代墊','#多人分帳','#週期','#分期','#已結清','#全額','#退款','#作廢','#調整'];
         // v5.134：手動改帳戶餘額產生的校正交易（#調整），不是實際收入或消費。所有收支統計一律排除，
         // 只影響帳戶餘額與淨資產；calcNetAdjustment 回傳淨額（增加為正），供損益表另列說明差異
         const isAdjustmentTx = (t) => (t.tags || []).includes('#調整');
@@ -964,6 +967,12 @@
             <div onClick={onClick} className={`muji-card p-4 ${className}`}>
                 {children}
             </div>
+        );
+        // 清單底部「新增」按鈕（v5.139 統一樣式）：會開啟表單的管理頁一律用這個；只填一個名稱的頁面（標籤、對象）維持行內輸入框
+        const AddRowButton = ({ label, onClick }) => (
+            <button onClick={onClick} className="w-full py-3.5 border border-dashed border-gray-300 text-gray-400 rounded flex items-center justify-center gap-2 mt-4 hover:bg-white hover:border-gray-400 transition">
+                <Icon name="plus" size={18} /> {label}
+            </button>
         );
         const Btn = ({ variant='primary', onClick, children, className='', disabled=false }) => {
             const base = 'px-4 py-2 text-sm rounded transition active:scale-95 font-medium ';
@@ -5803,10 +5812,9 @@ const SavingsGoalManager = ({ onBack }) => {
                     <button onClick={onBack} className="p-1 -ml-2 text-gray-500 hover:text-black"><Icon name="back" size={24}/></button>
                     <h2 className="text-xl font-medium">儲蓄目標</h2>
                 </div>
-                <button onClick={() => setEditing(emptyGoal)} className="w-8 h-8 rounded-full bg-[#333] dark:bg-white flex items-center justify-center text-white dark:text-[#333]"><Icon name="plus" size={16}/></button>
             </div>
             <div className="flex-1 overflow-y-auto p-4 space-y-3 pb-24">
-                {savingsGoals.length === 0 && <div className="text-center py-20 text-gray-400 text-sm">尚無儲蓄目標<br/>點右上角 + 新增</div>}
+                {savingsGoals.length === 0 && <div className="text-center py-20 text-gray-400 text-sm">尚無儲蓄目標</div>}
                 {savingsGoals.map(g => {
                     const pct = Math.max(0, Math.min(100, Math.round((g.currentAmount / g.targetAmount)*100)));
                     return (
@@ -5832,6 +5840,7 @@ const SavingsGoalManager = ({ onBack }) => {
                         </div>
                     );
                 })}
+                <AddRowButton label="新增目標" onClick={() => setEditing(emptyGoal)} />
             </div>
             {editing && ReactDOM.createPortal(
                 <div className="fixed inset-0 z-[1100] bg-black/40 flex items-end justify-center" onClick={() => setEditing(null)}>
@@ -5896,10 +5905,9 @@ const ProjectManager = ({ onBack, onOpenDetail }) => {
                     <button onClick={onBack} className="p-1 -ml-2 text-gray-500 hover:text-black"><Icon name="back" size={24}/></button>
                     <h2 className="text-xl font-medium">專案／事件記帳</h2>
                 </div>
-                <button onClick={() => setEditing(emptyProj)} className="w-8 h-8 rounded-full bg-[#333] flex items-center justify-center text-white"><Icon name="plus" size={16}/></button>
             </div>
             <div className="flex-1 overflow-y-auto p-4 space-y-3 pb-24">
-                {projects.length === 0 && <div className="text-center py-20 text-gray-400 text-sm">尚無專案<br/>點右上角 + 新增（如日本旅遊、結婚籌辦、裝潢）</div>}
+                {projects.length === 0 && <div className="text-center py-20 text-gray-400 text-sm">尚無專案<br/>例如日本旅遊、結婚籌辦、裝潢</div>}
                 {projects.map(p => {
                     const s = calcProjectSummary(transactions, p.id);
                     const pct = p.budget > 0 ? Math.min(100, Math.round((s.expense / p.budget) * 100)) : 0;
@@ -5932,6 +5940,7 @@ const ProjectManager = ({ onBack, onOpenDetail }) => {
                         </div>
                     );
                 })}
+                <AddRowButton label="新增專案" onClick={() => setEditing(emptyProj)} />
             </div>
             {editing && ReactDOM.createPortal(
                 <div className="fixed inset-0 z-[1100] bg-black/40 flex items-end justify-center" onClick={() => setEditing(null)}>
@@ -6059,7 +6068,6 @@ const ProjectDetailView = ({ projectId, onBack, onEditTransaction }) => {
 const CustomTagManager = ({ onBack }) => {
     const { customTags, handleSaveCustomTag, handleDeleteCustomTag, showConfirm } = React.useContext(DataContext);
     const [input, setInput] = useState('');
-    const SYSTEM_TAGS = ['#分帳','#代購','#應付','#代墊','#週期','#分期','#已結清','#調整','#全額','#多人分帳'];
 
     const handleAdd = () => {
         if (!input.trim()) return;
@@ -6695,7 +6703,6 @@ const CardRewardManager = ({ onBack }) => {
                 if (key === 'category') setInlinePickStage('cat');
             };
             // F5: 自訂標籤（真實 tag 儲存）
-            const SYSTEM_TAGS = ['#代墊','#分帳','#應付','#代購','#週期','#分期','#已結清','#調整','#全額','#退款','#作廢','#多人分帳'];
             const [extraTags, setExtraTags] = useState(
                 initialData ? (initialData.tags||[]).filter(t => !SYSTEM_TAGS.includes(t)) : []
             );
@@ -6877,8 +6884,7 @@ const CardRewardManager = ({ onBack }) => {
                         if (splitMode === 'other' && isFullRepay) finalTags.push('#全額');
                     }
                     // F5: 加入使用者選擇的自訂標籤（先移除再加入，避免重複）
-                    const SYSTEM_TAGS_SET = new Set(['#代墊','#分帳','#應付','#代購','#週期','#分期','#已結清','#調整','#全額','#退款','#作廢','#多人分帳']);
-                    finalTags = finalTags.filter(t => SYSTEM_TAGS_SET.has(t));
+                    finalTags = finalTags.filter(t => SYSTEM_TAGS.includes(t));
                     finalTags = [...finalTags, ...extraTags];
 
                 const currentAcc = accounts.find(a => a.id === selectedAcc);
@@ -7959,6 +7965,7 @@ const QuickEntryModal = ({ template, onClose, onSave }) => {
                     subCategoryId: template.subCategoryId,
                     accountId: template.accountId,
                     note: template.name,
+                    payer: template.isSplit ? 'me' : 'none', // v5.139：與一鍵記帳一致，原本漏寫
                     tags: template.isSplit ? ['#分帳'] : [],
                     createdAt: new Date().toISOString()
                 });
@@ -9090,10 +9097,9 @@ const SplitManager = ({ onTriParty }) => {
                         const isAdvance = t.tags.includes('#代購');
                         const isSplit = t.tags.includes('#分帳');
                         const isMyPay = isAdvance || isSplit;
-                        const SYSTEM_SPLIT_TAGS = new Set(['#分帳','#代購','#應付','#已結清','#代墊','#週期','#分期','#調整','#全額']);
                         const isFullRepayItem = t.tags.includes('#全額');
                         const isTriParty = !!t.groupId;
-                        const extraItemTags = (t.tags||[]).filter(tag => !SYSTEM_SPLIT_TAGS.has(tag));
+                        const extraItemTags = (t.tags||[]).filter(tag => !SYSTEM_TAGS.includes(tag));
                         const expected = expectedCollectible(t);
                         const collected = t.collectedAmount || 0;
                         return (
@@ -9113,6 +9119,9 @@ const SplitManager = ({ onTriParty }) => {
                                     )}
                                     {t.__virtual && (
                                         <span className="text-[10px] px-1.5 py-0.5 rounded font-medium shrink-0 bg-purple-50 text-purple-500">多人</span>
+                                    )}
+                                    {t.tags.includes('#退款') && (
+                                        <span className="text-[10px] px-1.5 py-0.5 rounded font-medium shrink-0 bg-teal-50 text-teal-600">退款</span>
                                     )}
                                     <span className="text-sm text-[#333] truncate">{cat.name}{t.note ? <span className="text-gray-400 font-normal"> · {t.note}</span> : null}</span>
                                     {extraItemTags.map(tag => (
@@ -11758,9 +11767,7 @@ const CategoryManager = ({ onBack }) => {
                 ))}
                 
                 {!isReordering && (
-                    <button onClick={handleAdd} className="w-full py-3.5 border border-dashed border-gray-300 dark:border-gray-600 text-gray-400 rounded flex items-center justify-center gap-2 mt-4 hover:bg-white dark:hover:bg-[#36393F] hover:border-gray-400 transition">
-                        <Icon name="plus" size={18} /> 新增分類
-                    </button>
+                    <AddRowButton label="新增分類" onClick={handleAdd} />
                 )}
             </div>
         </div>
@@ -12007,9 +12014,7 @@ const TemplateManager = ({ onBack }) => {
                 ))}
                 
                 {!isReordering && (
-                    <button onClick={() => { setEditId(null); setFormName(''); setIsEditing(true); }} className="w-full py-3.5 border border-dashed border-gray-300 text-gray-400 rounded flex items-center justify-center gap-2 mt-4 hover:bg-white transition">
-                        <Icon name="plus" size={18} /> 新增模板
-                    </button>
+                    <AddRowButton label="新增模板" onClick={() => { setEditId(null); setFormName(''); setIsEditing(true); }} />
                 )}
             </div>
         </div>
@@ -12351,7 +12356,7 @@ const handleSave = () => {
                             const typeColor = item.type === 'income' ? 'text-green-600' : (item.type === 'transfer' ? 'text-blue-500' : 'text-gray-400');
                             
                             return (
-                                <div key={item.id} className={`bg-white p-4 rounded flex items-center justify-between border transition shadow-sm ${isActive && !isFinished ? 'border-transparent' : 'border-dashed border-gray-300 opacity-60'}`}>
+                                <div key={item.id} className={`muji-card p-4 flex items-center justify-between transition ${isActive && !isFinished ? '' : 'border-dashed opacity-60'}`}>
                                     <div className="flex-1">
                                         <div className="flex items-center gap-2">
                                             <span className={`text-[10px] border px-1 rounded ${typeColor} border-current`}>
@@ -12396,7 +12401,7 @@ const handleSave = () => {
                         }) : (
                             <div className="text-center py-20 text-gray-400 text-sm">尚無週期設定</div>
                         )}
-                        <button onClick={handleAddClick} className="w-full py-3.5 border border-dashed border-gray-300 text-gray-400 rounded flex items-center justify-center gap-2 mt-4 hover:bg-white transition"><Icon name="plus" size={18} /> 新增項目</button>
+                        <AddRowButton label="新增項目" onClick={handleAddClick} />
                     </div>
                 </div>
             );
@@ -12411,7 +12416,8 @@ const handleSave = () => {
             navigator.serviceWorker.addEventListener('controllerchange', () => {
                 window.location.reload();
             });
-            window.addEventListener('load', () => {
+            // v5.139：主程式改為非同步啟動，執行到這裡時 load 事件可能已經過了，須直接註冊，否則永遠收不到新版
+            const registerSW = () => {
                 navigator.serviceWorker.register('./sw.js')
                     .then(registration => {
                         console.log('SW registered: ', registration);
@@ -12419,9 +12425,83 @@ const handleSave = () => {
                     .catch(registrationError => {
                         console.log('SW registration failed: ', registrationError);
                     });
-            });
+            };
+            if (document.readyState === 'complete') registerSW();
+            else window.addEventListener('load', registerSW);
         }
 
+    </script>
+    <!-- 啟動程式（v5.139）：把 Babel 編譯結果存在 IndexedDB，原始碼沒變就直接執行，省去下載與編譯。
+         以「整份原始碼逐字相同」判斷能否使用，改版後一定重新編譯，不會跑到舊版；讀寫失敗一律退回重新編譯。
+         編譯選項與 Babel 自動執行 text/babel 時的預設值相同，只拿掉 source map。 -->
+    <script>
+    (function () {
+        var BABEL_URL = 'https://unpkg.com/@babel/standalone@7.26.4/babel.min.js'; // 改版本時 sw.js 的兩份清單要同步
+        var source = document.querySelector('script[type="text/babel"]').textContent;
+
+        function openDB() {
+            return new Promise(function (resolve, reject) {
+                var req = indexedDB.open('mm_compile_cache', 1);
+                req.onupgradeneeded = function () { req.result.createObjectStore('kv'); };
+                req.onsuccess = function () { resolve(req.result); };
+                req.onerror = function () { reject(req.error); };
+            });
+        }
+        function readCache() {
+            return openDB().then(function (db) {
+                return new Promise(function (resolve, reject) {
+                    var req = db.transaction('kv').objectStore('kv').get('app');
+                    req.onsuccess = function () { db.close(); resolve(req.result); };
+                    req.onerror = function () { db.close(); reject(req.error); };
+                });
+            }).then(function (hit) {
+                return hit && hit.babel === BABEL_URL && hit.source === source && hit.code ? hit.code : null;
+            });
+        }
+        // 只存一筆、每次覆蓋，不會越積越多；存不進去（空間不足、無痕模式）不影響使用
+        function writeCache(code) {
+            openDB().then(function (db) {
+                var tx = db.transaction('kv', 'readwrite');
+                tx.objectStore('kv').put({ babel: BABEL_URL, source: source, code: code }, 'app');
+                tx.oncomplete = tx.onabort = function () { db.close(); };
+            }).catch(function () {});
+        }
+        function loadBabel() {
+            return new Promise(function (resolve, reject) {
+                var el = document.createElement('script');
+                el.src = BABEL_URL;
+                el.onload = resolve;
+                el.onerror = function () { reject(new Error('Babel 載入失敗')); };
+                document.head.appendChild(el);
+            });
+        }
+        function compile() {
+            return loadBabel().then(function () {
+                Babel.disableScriptTags();
+                var code = Babel.transform(source, {
+                    filename: 'Inline Babel script',
+                    presets: ['react', 'env'],
+                    plugins: ['transform-class-properties', 'transform-object-rest-spread', 'transform-flow-strip-types']
+                }).code;
+                writeCache(code);
+                return code;
+            });
+        }
+        // 部分瀏覽器的 IndexedDB 偶爾不回應，最多等 1.5 秒就改走編譯
+        var timeout = new Promise(function (resolve) { setTimeout(function () { resolve(null); }, 1500); });
+        Promise.race([new Promise(function (resolve) { resolve(readCache()); }).catch(function () { return null; }), timeout])
+            .then(function (code) { return code || compile(); })
+            .then(function (code) {
+                var el = document.createElement('script');
+                el.text = code;
+                document.head.appendChild(el);
+            })
+            .catch(function (err) {
+                console.error(err);
+                document.getElementById('root').innerHTML =
+                    '<div style="padding:40px 24px;text-align:center;color:#666;font-size:14px;line-height:1.8">程式載入失敗，請確認網路連線後重新整理。<br>記帳資料仍保存在這台裝置，不受影響。</div>';
+            });
+    })();
     </script>
 </body>
 </html>

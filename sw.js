@@ -1,14 +1,14 @@
-const CACHE_NAME = 'money-master-v5.138';
+const CACHE_NAME = 'money-master-v5.139';
 const ASSETS_TO_CACHE = [
     './',
     './index.html',
     './manifest.json',
     './icon-192.png',
     './icon-512.png',
-    'https://cdn.tailwindcss.com',
+    'https://cdn.tailwindcss.com/',
     'https://unpkg.com/react@18/umd/react.production.min.js',
     'https://unpkg.com/react-dom@18/umd/react-dom.production.min.js',
-    'https://unpkg.com/@babel/standalone/babel.min.js',
+    'https://unpkg.com/@babel/standalone@7.26.4/babel.min.js',
     'https://unpkg.com/recharts@2.12.7/umd/Recharts.js'
 ];
 
@@ -17,11 +17,12 @@ const ASSETS_TO_CACHE = [
 // 背景仍會打一次網路把快取換新，下次開啟就吃到新版本；沒有快取時才真的等網路。
 // index.html 本身與其他資源（manifest/icon）刻意不在這份清單內，繼續走下面既有的 Network First 分支，
 // 確保使用者能在重新整理時立即拿到最新版頁面，不被這個函式庫專用的最佳化影響。
+// ⚠️ 網址必須與瀏覽器實際送出的完全相同才會命中（v5.139 修正：Babel 漏了版本號、Tailwind 漏了結尾斜線，兩者一直沒走快取）。
 const LIBRARY_URLS = new Set([
-    'https://cdn.tailwindcss.com',
+    'https://cdn.tailwindcss.com/',
     'https://unpkg.com/react@18/umd/react.production.min.js',
     'https://unpkg.com/react-dom@18/umd/react-dom.production.min.js',
-    'https://unpkg.com/@babel/standalone/babel.min.js',
+    'https://unpkg.com/@babel/standalone@7.26.4/babel.min.js',
     'https://unpkg.com/recharts@2.12.7/umd/Recharts.js'
 ]);
 
