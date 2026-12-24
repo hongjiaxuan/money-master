@@ -478,6 +478,11 @@
         const FORM_OWNED_KEYS = ['id','date','amount','type','categoryId','subCategoryId','accountId','targetAccountId',
             'note','tags','payer','payerName','linkedGoalId','goalDirection','projectId','recurringId',
             'excludeFromBudget','fxAmount','fxCurrency','fxRate','splitDetails','splitMyShare','isFixedObligation','fxLocked'];
+        // v5.134：手動改帳戶餘額產生的校正交易（#調整），不是實際收入或消費。所有收支統計一律排除，
+        // 只影響帳戶餘額與淨資產；calcNetAdjustment 回傳淨額（增加為正），供損益表另列說明差異
+        const isAdjustmentTx = (t) => (t.tags || []).includes('#調整');
+        const calcNetAdjustment = (txs) => (txs || []).filter(isAdjustmentTx)
+            .reduce((s, t) => s + (t.type === 'income' ? t.amount : t.type === 'expense' ? -t.amount : 0), 0);
         // 儲蓄目標連動（v5.44）：一筆交易對其 linkedGoalId 目標而言的淨變化。
         // 收入＝一律存入（+amount）；轉帳＝依 goalDirection 決定（'out'=從目標支出 -amount，其餘含未設定
         // 一律視為 'in'=存入 +amount，確保既有已連結轉帳資料的行為不變）；支出不參與（UI 無入口，防禦性回傳 0）。
@@ -3727,8 +3732,9 @@ const ReportsView = ({ onBack, initialTab, onOpenCashflow }) => {
     // 月份報表資料
     const monthlyReport = useMemo(() => {
         const [yr, mo] = selectedMonth.split('-').map(Number);
-        const txs = transactions.filter(t => t.date.startsWith(selectedMonth) && !(t.tags||[]).includes('#代購') && !(t.tags||[]).includes('#作廢'));
+        const txs = transactions.filter(t => t.date.startsWith(selectedMonth) && !isAdjustmentTx(t) && !(t.tags||[]).includes('#代購') && !(t.tags||[]).includes('#作廢'));
         const expense = txs.filter(t=>t.type==='expense').reduce((s,t)=>s+getAmt(t), 0);
+        const netAdjustment = calcNetAdjustment(transactions.filter(t => t.date.startsWith(selectedMonth)));
         // 實質總收入：嚴格排除代墊還款入帳（categoryId 'reimbursement'，settle/collect 一律是 transfer 類型，這裡防禦性再擋一次）
         const income = txs.filter(t=>t.type==='income' && t.categoryId !== 'reimbursement').reduce((s,t)=>s+t.amount, 0);
         // 損益表：日常經常支出 vs 專案/非常態支出（依 projectId 是否存在，與既有 ProjectManager 設計一致）
@@ -3745,7 +3751,7 @@ const ReportsView = ({ onBack, initialTab, onOpenCashflow }) => {
         const savingsRate = income > 0 ? Math.round((income-expense)/income*100) : null;
         const prevMo = mo===1?12:mo-1; const prevYr = mo===1?yr-1:yr;
         const prevYm = `${prevYr}-${String(prevMo).padStart(2,'0')}`;
-        const prevTxs = transactions.filter(t => t.date.startsWith(prevYm) && !(t.tags||[]).includes('#代購'));
+        const prevTxs = transactions.filter(t => t.date.startsWith(prevYm) && !isAdjustmentTx(t) && !(t.tags||[]).includes('#代購'));
         const prevExpense = prevTxs.filter(t=>t.type==='expense').reduce((s,t)=>s+getAmt(t), 0);
         const expenseDiff = prevExpense > 0 ? Math.round((expense-prevExpense)/prevExpense*100) : null;
 
@@ -3796,7 +3802,7 @@ const ReportsView = ({ onBack, initialTab, onOpenCashflow }) => {
         const totalFixedCommitment = billedCommitment + pendingCommitment;
         const remainingDisposable = (income - expense) - billedTransfer - pendingCommitment;
 
-        return { expense, income, net: income-expense, avgDaily, expenseCount, dailyExpense, projectExpense,
+        return { expense, income, netAdjustment, net: income-expense, avgDaily, expenseCount, dailyExpense, projectExpense,
                  savingsRate, expenseDiff, prevExpense, label: `${yr}/${mo}月`,
                  incomeDiff, netWorthDiff, avgPerExpense, maxExpenseTx, maxExpenseCat, catBreakdown,
                  billedCommitment, pendingCommitment, billedTransfer, fixedTransfer: billedTransfer + pendingTransfer, totalFixedCommitment, remainingDisposable };
@@ -3821,7 +3827,7 @@ const ReportsView = ({ onBack, initialTab, onOpenCashflow }) => {
             const ym = `${selectedYear}-${String(m).padStart(2,'0')}`;
             return { ym, month: m, income: 0, expense: 0, isFuture: ym > currentYm };
         });
-        transactions.filter(t => t.date.startsWith(`${selectedYear}-`) && !(t.tags||[]).includes('#代購'))
+        transactions.filter(t => t.date.startsWith(`${selectedYear}-`) && !isAdjustmentTx(t) && !(t.tags||[]).includes('#代購'))
             .forEach(t => {
                 const idx = months.findIndex(m => m.ym === t.date.slice(0,7));
                 if (idx < 0) return;
@@ -3842,7 +3848,7 @@ const ReportsView = ({ onBack, initialTab, onOpenCashflow }) => {
         // 今年 vs 去年同期（以本年已過月份數 N，對比去年同 1..N 月，較公平）
         const N = past.length;
         let prevIncome = 0, prevExpense = 0;
-        transactions.filter(t => t.date.startsWith(`${selectedYear-1}-`) && !(t.tags||[]).includes('#代購'))
+        transactions.filter(t => t.date.startsWith(`${selectedYear-1}-`) && !isAdjustmentTx(t) && !(t.tags||[]).includes('#代購'))
             .forEach(t => {
                 const mo = Number(t.date.slice(5,7));
                 if (mo > N) return;
@@ -3855,10 +3861,11 @@ const ReportsView = ({ onBack, initialTab, onOpenCashflow }) => {
         const expenseYoY = prevExpense > 0 ? Math.round((totalExpense-prevExpense)/prevExpense*100) : null;
 
         const catMap = {};
-        transactions.filter(t => t.date.startsWith(`${selectedYear}-`) && t.type==='expense' && !(t.tags||[]).includes('#代購'))
+        transactions.filter(t => t.date.startsWith(`${selectedYear}-`) && t.type==='expense' && !isAdjustmentTx(t) && !(t.tags||[]).includes('#代購'))
             .forEach(t => { const cat = categories.expense.find(c=>c.id===t.categoryId); catMap[cat?.name||'其他'] = (catMap[cat?.name||'其他']||0) + getAmt(t); });
         const topCats = Object.entries(catMap).sort((a,b)=>b[1]-a[1]).slice(0,10);
-        return { months, totalIncome, totalExpense, avgMonthlyExpense, savingsRate, minExpenseMonth, topCats,
+        const netAdjustment = calcNetAdjustment(transactions.filter(t => t.date.startsWith(`${selectedYear}-`)));
+        return { months, netAdjustment, totalIncome, totalExpense, avgMonthlyExpense, savingsRate, minExpenseMonth, topCats,
                  maxExpenseMonth, avgMonthlyIncome, netThis, prevIncome, prevExpense, prevNet, hasPrevYear, incomeYoY, expenseYoY, compareMonths: N };
     }, [transactions, categories, selectedYear]);
 
@@ -3947,6 +3954,12 @@ const ReportsView = ({ onBack, initialTab, onOpenCashflow }) => {
                             <button onClick={()=>setPeriodMode('month')} className={`px-4 py-1 text-xs rounded-full border transition ${periodMode==='month'?'bg-[#333] text-white border-[#333]':'bg-white text-gray-400 border-gray-200'}`}>月</button>
                             <button onClick={()=>setPeriodMode('year')} className={`px-4 py-1 text-xs rounded-full border transition ${periodMode==='year'?'bg-[#333] text-white border-[#333]':'bg-white text-gray-400 border-gray-200'}`}>年</button>
                         </div>
+                        {/* v5.134：餘額調整不計入收支，但另列淨額，讓「收支」與「帳戶餘額變動」的差異有跡可循 */}
+                        {(periodMode === 'month' ? monthlyReport : yearData).netAdjustment !== 0 && (
+                            <div className="text-[10px] text-gray-400 text-center">
+                                餘額調整淨額 {(periodMode === 'month' ? monthlyReport : yearData).netAdjustment > 0 ? '+' : '-'}${formatMoney(Math.abs((periodMode === 'month' ? monthlyReport : yearData).netAdjustment))}（不計入收支）
+                            </div>
+                        )}
                         {periodMode === 'month' ? (
                         <>
                         <div className="flex items-center justify-between">
@@ -4574,7 +4587,7 @@ const MainLayout = () => {
         // 計算上個月的資料
         const prevD = new Date(now.getFullYear(), now.getMonth() - 1, 1);
         const prevYM = `${prevD.getFullYear()}-${String(prevD.getMonth()+1).padStart(2,'0')}`;
-        const prevTxs = transactions.filter(t => t.date.startsWith(prevYM) && !(t.tags||[]).includes('#代購'));
+        const prevTxs = transactions.filter(t => t.date.startsWith(prevYM) && !isAdjustmentTx(t) && !(t.tags||[]).includes('#代購'));
         if (prevTxs.length === 0) return; // 上月無資料，不顯示
         const getAmt = t => t.splitMyShare !== undefined ? t.splitMyShare : ((t.payer==='me' || (t.tags||[]).includes('#分帳')) ? Math.round(t.amount/2) : t.amount);
         const prevExp = prevTxs.filter(t => t.type==='expense').reduce((s,t) => s+getAmt(t), 0);
@@ -4591,7 +4604,7 @@ const MainLayout = () => {
         // 上上月比較
         const prevPrevD = new Date(now.getFullYear(), now.getMonth() - 2, 1);
         const prevPrevYM = `${prevPrevD.getFullYear()}-${String(prevPrevD.getMonth()+1).padStart(2,'0')}`;
-        const prevPrevExp = transactions.filter(t => t.date.startsWith(prevPrevYM) && t.type==='expense' && !(t.tags||[]).includes('#代購')).reduce((s,t) => s+getAmt(t), 0);
+        const prevPrevExp = transactions.filter(t => t.date.startsWith(prevPrevYM) && t.type==='expense' && !isAdjustmentTx(t) && !(t.tags||[]).includes('#代購')).reduce((s,t) => s+getAmt(t), 0);
         const expChange = prevPrevExp > 0 ? Math.round((prevExp - prevPrevExp)/prevPrevExp*100) : 0;
         const encourage = savingsRate > 20 ? '太棒了，儲蓄率超過 20%！繼續保持 💪' :
                           savingsRate > 0 ? '不錯，有在存錢，繼續加油！' :
@@ -4911,7 +4924,7 @@ const chartData = useMemo(() => {
             let totalAmount = 0;
             
 // ★ 修正：過濾掉代購項目，不列入支出與圖表計算
-            const targetTx = transactions.filter(t => t.type === chartType && !(t.tags || []).includes('#代購'));
+            const targetTx = transactions.filter(t => t.type === chartType && !isAdjustmentTx(t) && !(t.tags || []).includes('#代購'));
             
             // ★ 致命錯誤修復：補回遺失的 targetCats 定義
             const targetCats = chartType === 'expense' ? categories.expense : categories.income;
@@ -4961,7 +4974,7 @@ const chartData = useMemo(() => {
             const totalBudget = categories.expense.reduce((sum, c) => sum + (c.budget || 0) - ((budgetCarryMap[c.id] || {}).deduct || 0), 0);
             // 預算用支出：排除「不計預算」的交易
             const budgetSpent = transactions
-                .filter(t => t.type === 'expense' && !(t.tags||[]).includes('#代購') && !t.excludeFromBudget)
+                .filter(t => t.type === 'expense' && !isAdjustmentTx(t) && !(t.tags||[]).includes('#代購') && !t.excludeFromBudget)
                 .reduce((sum, t) => sum + (t.splitMyShare !== undefined ? t.splitMyShare : ((t.payer === 'me' || (t.tags||[]).includes('#分帳')) ? Math.round(t.amount / 2) : t.amount)), 0);
             const remaining = totalBudget - budgetSpent;
 
@@ -5206,8 +5219,9 @@ const HomeView = React.memo(({ onEditTransaction, onOpenFinancialCenter }) => {
     useEffect(() => { setPage(1); }, [currentYear, currentMonth, filters]);
 
 // ★ 修正：將 #代購 從本月總支出中隱藏
-    const currentTotalExpense = useMemo(() => displayTransactions.filter(t => t.type === 'expense' && !(t.tags || []).includes('#代購')).reduce((sum, t) => sum + (t.splitMyShare !== undefined ? t.splitMyShare : ((t.payer === 'me' || (t.tags||[]).includes('#分帳')) ? Math.round(t.amount / 2) : t.amount)), 0), [displayTransactions]);
-    const currentTotalIncome = useMemo(() => displayTransactions.filter(t => t.type === 'income').reduce((sum, t) => sum + t.amount, 0), [displayTransactions]);
+    // v5.134：排除 #調整；關鍵字搜尋時標題是「搜尋收入／支出」，維持加總全部搜尋結果
+    const currentTotalExpense = useMemo(() => displayTransactions.filter(t => t.type === 'expense' && (filters.noteKeyword || !isAdjustmentTx(t)) && !(t.tags || []).includes('#代購')).reduce((sum, t) => sum + (t.splitMyShare !== undefined ? t.splitMyShare : ((t.payer === 'me' || (t.tags||[]).includes('#分帳')) ? Math.round(t.amount / 2) : t.amount)), 0), [displayTransactions, filters.noteKeyword]);
+    const currentTotalIncome = useMemo(() => displayTransactions.filter(t => t.type === 'income' && (filters.noteKeyword || !isAdjustmentTx(t))).reduce((sum, t) => sum + t.amount, 0), [displayTransactions, filters.noteKeyword]);
 
     // 剩餘預算：總支出旁顯示，公式跟 LocalChartAnalysis 的 budgetData 大致一致（同一套「有設預算的分類加總」規則），
     // 只是這裡直接在標題區算一次給使用者一打開就看到，不用切到圖表 Tab 才看得到。
@@ -5261,9 +5275,9 @@ const HomeView = React.memo(({ onEditTransaction, onOpenFinancialCenter }) => {
             const getMyShare = t => t.splitMyShare !== undefined ? t.splitMyShare
                 : (t.payer === 'me' || (t.tags||[]).includes('#分帳')) ? Math.round(t.amount / 2) : t.amount;
             const dailyExp = dailyTx
-                .filter(t => t.type === 'expense' && !(t.tags||[]).includes('#代購'))
+                .filter(t => t.type === 'expense' && !isAdjustmentTx(t) && !(t.tags||[]).includes('#代購'))
                 .reduce((s,t) => s + getMyShare(t), 0);
-            const dailyInc = dailyTx.filter(t => t.type === 'income').reduce((s,t) => s + t.amount, 0);
+            const dailyInc = dailyTx.filter(t => t.type === 'income' && !isAdjustmentTx(t)).reduce((s,t) => s + t.amount, 0);
             days.push({ day: i, dateStr, expense: dailyExp, income: dailyInc, hasData: dailyTx.length > 0 });
         }
         return days;
