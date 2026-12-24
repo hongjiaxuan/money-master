@@ -470,7 +470,7 @@
         const GEMINI_MODEL_TEXT = 'gemini-3.6-flash';
         // 編輯交易時必須保留的欄位：這些由 ReconcileView / SplitManager / 退款流程等其他畫面寫入，
         // TransactionModal 完全不持有，而 handleSaveTransaction 是整包覆蓋 → 不保留就會被靜默清空
-        const PRESERVE_ON_EDIT_KEYS = ['reconciled','reconciledAt','collectedAmount','refundFor','collectRestore','bulkSettleRestore','reconcileCycleStart','originalSplitMyShare','isFixedObligation','settleBatchId','fxLocked','receiptId'];
+        const PRESERVE_ON_EDIT_KEYS = ['reconciled','reconciledAt','collectedAmount','refundFor','collectRestore','bulkSettleRestore','reconcileCycleStart','originalSplitMyShare','isFixedObligation','settleBatchId','fxLocked','receiptId','loanPaymentId'];
         // v5.90：文件化 TransactionModal 一般儲存分支（onSave）實際會持有/傳出的欄位，
         // 僅供下面 handleSaveTransaction 的「編輯後欄位消失」console.warn 安全網判斷用，
         // 不改變任何既有存檔行為——純粹讓「新增交易級欄位卻忘記加進 PRESERVE_ON_EDIT_KEYS」
@@ -478,6 +478,28 @@
         const FORM_OWNED_KEYS = ['id','date','amount','type','categoryId','subCategoryId','accountId','targetAccountId',
             'note','tags','payer','payerName','linkedGoalId','goalDirection','projectId','recurringId',
             'excludeFromBudget','fxAmount','fxCurrency','fxRate','splitDetails','splitMyShare','isFixedObligation','fxLocked'];
+        // 貸款本息拆分（v5.137）。貸款帳戶 balance 為負數＝剩餘本金。
+        // 每期利息＝剩餘本金 × 年利率 ÷ 12；週期項目若自行填了利息金額則以該金額為準。無息貸款回傳 null（不拆，維持單筆轉帳）。
+        // 本金＋利息恆等於實際扣款額：本金最多還到 0，超過的部分一律歸利息，現金流出不會短少
+        const splitLoanPayment = (loan, amount, fixedInterest = 0, isLastPeriod = false) => {
+            const rate = Number(loan.interestRate) || 0;
+            if (rate <= 0 && !(fixedInterest > 0)) return null;
+            const remaining = Math.max(0, -loan.balance);
+            const due = fixedInterest > 0 ? fixedInterest : Math.round(remaining * rate / 100 / 12);
+            // 最後一期且夠還清時直接結清本金，逐期四捨五入的幾元尾差歸入利息
+            const principal = isLastPeriod && remaining <= amount ? remaining : Math.max(0, Math.min(remaining, amount - due));
+            return { principal, interest: amount - principal };
+        };
+        // 等額本息貸款還了 paid 期後的剩餘本金（試算值，實際以銀行為準）
+        const estimateLoanPrincipal = (loanAmount, annualRate, months, paid) => {
+            if (!(loanAmount > 0) || !(months > 0)) return 0;
+            const i = (Number(annualRate) || 0) / 100 / 12;
+            const monthly = Math.round(i > 0 ? loanAmount * i * Math.pow(1 + i, months) / (Math.pow(1 + i, months) - 1) : loanAmount / months);
+            let left = loanAmount;
+            for (let k = 0; k < Math.min(paid || 0, months); k++) left = Math.max(0, left - (monthly - Math.round(left * i)));
+            return paid >= months ? 0 : left;
+        };
+        const LOAN_INTEREST_CATEGORY = { id: 'loan_interest', name: '貸款利息', iconKey: 'circleDollar', color: '#A5A58D', budget: 0, subCategories: [] };
         // v5.134：手動改帳戶餘額產生的校正交易（#調整），不是實際收入或消費。所有收支統計一律排除，
         // 只影響帳戶餘額與淨資產；calcNetAdjustment 回傳淨額（增加為正），供損益表另列說明差異
         const isAdjustmentTx = (t) => (t.tags || []).includes('#調整');
@@ -1534,6 +1556,7 @@ const DataProvider = ({ children }) => {
 
             let newTxList = [];
             let hasUpdates = false;
+            const loanBalances = {}; // 本輪已沖還後的貸款餘額，同一貸款有多筆週期時依序計算
             let renewalCandidates = []; // 常態續繳：本輪剛達期滿且開啟自動續約的原項目
 
             // 遍歷所有週期項目
@@ -1609,7 +1632,24 @@ const DataProvider = ({ children }) => {
                         isFixedObligation: !!item.isFixedObligation
                     };
 
-                    newTxList.push(newTx);
+                    // v5.137：轉入貸款帳戶者拆成「本金轉帳＋利息支出」兩筆，以 loanPaymentId 配對。
+                    // 利息不計入預算（合約既定，非可調整的消費），否則入帳當下首頁剩餘預算會突然減少
+                    const loanAcc = item.type === 'transfer' && (!recurPayer || recurPayer === 'none')
+                        ? accounts.find(a => a.id === item.targetAccountId && a.type === 'loan') : null;
+                    const loanNow = loanAcc && { ...loanAcc, balance: loanBalances[loanAcc.id] ?? loanAcc.balance };
+                    const split = loanNow && splitLoanPayment(loanNow, totalAmount, Number(item.interest || 0), !!isLastPeriod);
+                    if (split) {
+                        loanBalances[loanAcc.id] = loanNow.balance + split.principal;
+                        const baseNote = `[週期] ${item.name} (${executedCount}/${item.totalPeriods || '∞'})`;
+                        if (split.principal > 0) newTxList.push({ ...newTx, amount: split.principal, note: `${baseNote} 本金`, loanPaymentId: newTx.id });
+                        if (split.interest > 0) newTxList.push({
+                            ...newTx, id: `${newTx.id}_i`, type: 'expense', amount: split.interest, note: `${baseNote} 利息`,
+                            categoryId: LOAN_INTEREST_CATEGORY.id, targetAccountId: null, recurringId: undefined,
+                            loanPaymentId: newTx.id, excludeFromBudget: true, isFixedObligation: true
+                        });
+                    } else {
+                        newTxList.push(newTx);
+                    }
                     hasUpdates = true;
 
                     // 常態續繳：本期為最後一期且開啟自動續約 → 收集原項目作為續約候選
@@ -1630,6 +1670,10 @@ const DataProvider = ({ children }) => {
             // 如果有產生新交易，執行更新
             if (hasUpdates) {
                 recurringLockedRef.current = true; // 啟動安全鎖
+                if (newTxList.some(t => t.categoryId === LOAN_INTEREST_CATEGORY.id)) {
+                    setCategories(prev => prev.expense.some(c => c.id === LOAN_INTEREST_CATEGORY.id) ? prev
+                        : { ...prev, expense: [...prev.expense, LOAN_INTEREST_CATEGORY] });
+                }
                 // 防重複 ID：functional update 確保不插入已存在的交易
                 setTransactions(prev => {
                     const existingIds = new Set(prev.map(t => t.id));
@@ -1838,7 +1882,7 @@ const DataProvider = ({ children }) => {
         }
 
 // ★ 新增：連動更新週期計畫金額 (雙向綁定)
-        if (!skipSyncPlan && editingId && tx.recurringId) {
+        if (!skipSyncPlan && editingId && tx.recurringId && !(oldTx && oldTx.loanPaymentId)) { // 貸款本金/利息單筆金額≠每期扣款額，不回寫計畫
             const plan = recurringItems.find(r => r.id === tx.recurringId);
             if (oldTx && plan && oldTx.amount !== tx.amount) {
                 setTimeout(() => {
@@ -1945,7 +1989,8 @@ const DataProvider = ({ children }) => {
             return;
         }
 
-        showConfirm('刪除', '確定刪除此筆交易？', () => {
+        const isLoanPayment = !!(transactions.find(t => t.id === txId) || {}).loanPaymentId;
+        showConfirm('刪除', isLoanPayment ? '確定刪除此期貸款還款？\n本金與利息兩筆會一起刪除。' : '確定刪除此筆交易？', () => {
             const tx = transactions.find(t => t.id === txId);
             if (!tx) return;
 
@@ -1972,22 +2017,28 @@ const DataProvider = ({ children }) => {
 
             let newAcc = [...accounts];
 
-            // 三方代墊(groupId)建立時不扣款，刪除時也不回加餘額，避免灌水
-            if (tx.payer !== 'other' && !tx.groupId) {
-                if (tx.type === 'transfer') {
-                    // 🔵 優化：轉帳刪除時若目標帳戶已不存在，僅回滾來源帳戶（單邊回滾）
-                    const delTargetExists = newAcc.some(a => a.id === tx.targetAccountId);
-                    newAcc = newAcc.map(a => {
-                        if (a.id === tx.accountId) return { ...a, balance: a.balance + tx.amount };
-                        if (delTargetExists && a.id === tx.targetAccountId) return { ...a, balance: a.balance - tx.amount };
-                        return a;
-                    });
-                } else {
-                    newAcc = newAcc.map(a => a.id === tx.accountId ? {...a, balance: a.balance + (tx.type === 'expense' ? tx.amount : -tx.amount)} : a);
-                }
-            }
+            // v5.137：貸款同一期的本金與利息成對刪除，只刪一筆會讓該期扣款不完整
+            const loanPair = tx.loanPaymentId ? transactions.filter(t => t.loanPaymentId === tx.loanPaymentId && t.id !== tx.id) : [];
 
-            setTransactions(prev => prev.filter(t => t.id !== txId));
+            // 三方代墊(groupId)建立時不扣款，刪除時也不回加餘額，避免灌水
+            [tx, ...loanPair].forEach(x => {
+                if (x.payer !== 'other' && !x.groupId) {
+                    if (x.type === 'transfer') {
+                        // 🔵 優化：轉帳刪除時若目標帳戶已不存在，僅回滾來源帳戶（單邊回滾）
+                        const delTargetExists = newAcc.some(a => a.id === x.targetAccountId);
+                        newAcc = newAcc.map(a => {
+                            if (a.id === x.accountId) return { ...a, balance: a.balance + x.amount };
+                            if (delTargetExists && a.id === x.targetAccountId) return { ...a, balance: a.balance - x.amount };
+                            return a;
+                        });
+                    } else {
+                        newAcc = newAcc.map(a => a.id === x.accountId ? {...a, balance: a.balance + (x.type === 'expense' ? x.amount : -x.amount)} : a);
+                    }
+                }
+            });
+
+            const removedIds = new Set([txId, ...loanPair.map(t => t.id)]);
+            setTransactions(prev => prev.filter(t => !removedIds.has(t.id)));
             setAccounts(newAcc);
 
             // F9: 儲存 Undo 資訊（含帳戶＋交易＋借還款＋結算批次歷史快照，供還原時一併復原上面各項連動修改）
@@ -2306,8 +2357,10 @@ const DataProvider = ({ children }) => {
     };
 
     // 帳戶存檔
-    const handleSaveAccount = (accData) => {
-        // 貸款帳戶：獨立邏輯，不產生餘額調整交易
+    const handleSaveAccount = (rawAccData) => {
+        // remainingPrincipal 只是表單輸入（v5.137），不存進帳戶
+        const { remainingPrincipal = null, ...accData } = rawAccData;
+        // 貸款帳戶：獨立邏輯
         if (accData.type === 'loan') {
             const monthly = calcPMT(accData.loanAmount, accData.interestRate, accData.termMonths);
             const existing = accounts.find(a => a.id === accData.id);
@@ -2316,10 +2369,13 @@ const DataProvider = ({ children }) => {
                 const loanId = generateId();
                 const recurringId = generateId();
                 const maxOrder = accounts.reduce((max, a) => Math.max(max, a.sortOrder || 0), 0);
+                // v5.137：中途才開始記的貸款，期初負債＝剩餘本金（有填以填的為準，否則依已還期數試算），不再一律用貸款全額
+                const openingPrincipal = remainingPrincipal != null ? remainingPrincipal
+                    : estimateLoanPrincipal(accData.loanAmount, accData.interestRate, accData.termMonths, accData.paidMonths);
                 setAccounts(prev => [...prev, {
                     ...accData, id: loanId,
-                    balance: -accData.loanAmount,
-                    initialBalance: -accData.loanAmount,
+                    balance: -openingPrincipal,
+                    initialBalance: -openingPrincipal,
                     monthlyPayment: monthly,
                     recurringId,
                     sortOrder: maxOrder + 1
@@ -2347,9 +2403,20 @@ const DataProvider = ({ children }) => {
                     active: true
                 }]);
             } else {
-                // 編輯貸款：更新帳戶與週期項目（不觸發餘額調整）
+                // 編輯貸款：更新帳戶與週期項目。只有改了「目前剩餘本金」才產生 #調整 校正交易（v5.137，不計入收支）
+                const newBalance = remainingPrincipal != null ? -remainingPrincipal : existing.balance;
+                const diff = newBalance - existing.balance;
+                if (diff !== 0) {
+                    const adjTx = {
+                        id: generateId(), createdAt: Date.now(), date: getLocalDateString(),
+                        amount: Math.abs(diff), type: diff > 0 ? 'income' : 'expense',
+                        categoryId: 'adjustment', subCategoryId: null, accountId: accData.id,
+                        note: '貸款剩餘本金校正', tags: ['#調整']
+                    };
+                    setTransactions(prev => [adjTx, ...prev].sort((a, b) => new Date(b.date) - new Date(a.date)));
+                }
                 setAccounts(accounts.map(a => a.id === accData.id
-                    ? { ...existing, ...accData, monthlyPayment: monthly }
+                    ? { ...existing, ...accData, balance: newBalance, monthlyPayment: monthly }
                     : a
                 ));
                 if (existing.recurringId) {
@@ -3135,7 +3202,12 @@ const handleManualRestore = async (url, pwd, isAutoCheck = false) => {
             const [payAccountId, setPayAccountId] = useState(data.payAccountId || '');
             const [loanStartDate, setLoanStartDate] = useState(data.loanStartDate || getLocalDateString().slice(0, 7));
             const [paidMonths, setPaidMonths] = useState(data.paidMonths ? data.paidMonths.toString() : '0');
-            const { accounts: allAccounts } = React.useContext(DataContext);
+            const { accounts: allAccounts, recurringItems } = React.useContext(DataContext);
+            // v5.137：目前剩餘本金。編輯時帶入現值；新增時留空＝依已還期數試算
+            const [remainingPrincipal, setRemainingPrincipal] = useState(data.id && data.type === 'loan' ? Math.max(0, -(data.balance || 0)).toString() : '');
+            const linkedPlan = data.recurringId ? (recurringItems || []).find(x => x.id === data.recurringId) : null;
+            const loanPaidCount = data.id ? (linkedPlan ? linkedPlan.executedPeriods || 0 : Number(paidMonths) || 0) : (Number(paidMonths) || 0);
+            const estimatedPrincipal = estimateLoanPrincipal(Number(loanAmount), Number(interestRate), Number(termMonths), loanPaidCount);
             const payableAccounts = allAccounts.filter(a => a.type !== 'liability' && a.type !== 'loan' && a.id !== data.id);
 
             // 月付預覽計算
@@ -3166,6 +3238,7 @@ const handleManualRestore = async (url, pwd, isAutoCheck = false) => {
                         payAccountId,
                         loanStartDate,
                         paidMonths: Number(paidMonths) || 0,
+                        remainingPrincipal: remainingPrincipal === '' ? null : Number(remainingPrincipal),
                         recurringId: data.recurringId
                     });
                     return;
@@ -3283,6 +3356,18 @@ const handleManualRestore = async (url, pwd, isAutoCheck = false) => {
                                     <div>
                                         <label className="text-xs text-gray-500 block mb-1">已還期數（若非第一期開始）</label>
                                         <input type="number" min="0" className="w-full border-b border-gray-300 bg-transparent py-1 outline-none text-[#333]" placeholder="0" value={paidMonths} onChange={e => setPaidMonths(e.target.value)} />
+                                    </div>
+                                    <div>
+                                        <label className="text-xs text-gray-500 block mb-1">目前剩餘本金（{data.id ? '請對照銀行' : '選填，留空自動試算'}）</label>
+                                        <CurrencyInput className="w-full border-b border-gray-300 bg-transparent py-1 outline-none text-[#333]" placeholder={estimatedPrincipal > 0 ? formatMoney(estimatedPrincipal) : '0'} value={remainingPrincipal} onChange={setRemainingPrincipal} />
+                                        {estimatedPrincipal > 0 && (
+                                            <div className="flex justify-between items-center mt-1 text-[10px] text-gray-400">
+                                                <span>依利率、已還 {loanPaidCount} 期試算：${formatMoney(estimatedPrincipal)}</span>
+                                                {remainingPrincipal !== '' && Number(remainingPrincipal) !== estimatedPrincipal && (
+                                                    <button type="button" onClick={() => setRemainingPrincipal(estimatedPrincipal.toString())} className="px-2 py-0.5 bg-white border border-gray-200 rounded text-gray-500">套用試算</button>
+                                                )}
+                                            </div>
+                                        )}
                                     </div>
                                     <div>
                                         <label className="text-xs text-gray-500 block mb-1">自動扣款帳戶</label>
@@ -10628,11 +10713,15 @@ const renderAccountCard = (acc) => {
                                 </div>
                             </div>
                         </div>
-                        <div className="text-right">
-                            <div className="text-base font-medium text-[#D9534F]">
-                                {isPrivacyMode ? '****' : `-$${formatMoney(Math.abs(acc.balance))}`}
+                        <div className="flex items-center gap-1">
+                            <div className="text-right">
+                                <div className="text-base font-medium text-[#D9534F]">
+                                    {isPrivacyMode ? '****' : `-$${formatMoney(Math.abs(acc.balance))}`}
+                                </div>
+                                {acc.monthlyPayment && <div className="text-[10px] text-gray-400">月付 ${formatMoney(acc.monthlyPayment)}</div>}
                             </div>
-                            {acc.monthlyPayment && <div className="text-[10px] text-gray-400">月付 ${formatMoney(acc.monthlyPayment)}</div>}
+                            {/* v5.137：貸款卡片原本沒有編輯入口，無法校正剩餘本金 */}
+                            {!isReordering && <button aria-label="編輯貸款" onClick={(e) => { e.stopPropagation(); onEditAccount(acc); }} className="p-2 text-gray-300 hover:text-gray-500"><Icon name="edit" size={14} /></button>}
                         </div>
                     </div>
                     <div className="h-1.5 bg-gray-100 dark:bg-gray-700 rounded-full overflow-hidden mb-1.5">
@@ -11935,7 +12024,9 @@ const handleSave = () => {
                 };
 
                 // ★ 強化版連動引擎：尋找關聯的明細 (包含舊版沒有 ID 的資料)
-                if (editTarget && newTotalAmount !== oldTotalAmount) {
+                // 已拆本息的貸款不適用「一併修正本期帳單」（會把整期金額寫進本金那筆），新金額從下一期生效
+                const isSplitLoan = editTarget && transactions.some(t => t.recurringId === editTarget.id && t.loanPaymentId);
+                if (editTarget && !isSplitLoan && newTotalAmount !== oldTotalAmount) {
                     let relatedTxs = transactions.filter(t => t.recurringId === editTarget.id);
                     
                     // 備用方案：如果找不到綁定 ID 的資料，試著用「名稱」去抓本月最新的那一筆

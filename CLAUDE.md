@@ -30,7 +30,7 @@
 - **開啟方式**：瀏覽器直接開啟，無需伺服器
 - **設計風格**：無印良品 Muji 極簡風（全淺色 6 主題，已無深色模式）
 - **語言**：繁體中文介面
-- **SW 版本**：`money-master-v5.136`（sw.js）
+- **SW 版本**：`money-master-v5.137`（sw.js）
 
 ## 技術棧
 | 技術 | 版本 | 用途 |
@@ -229,6 +229,7 @@ mm_dismissed_bill_reminders（本機-only，v5.109，首頁帳單到期提醒彈
   isFixedObligation,             // 固定剛性負擔（optional，v5.95）：僅信用卡分期首期交易與 checkRecurring 自動產生的
                                   // 交易會寫入（從對應 RecurringItem 繼承），供 ReportsView.monthlyReport 的
                                   // billedFixed/pendingFixed 損益表指標使用；一般個人支出不會有這個欄位
+  loanPaymentId,                 // 貸款本息拆分（optional，v5.137）：同一期本金轉帳與利息支出的配對 id；有此欄位者編輯金額不回寫週期計畫，已列入 PRESERVE_ON_EDIT_KEYS
   settleBatchId,                 // 結算批次 id（optional，v5.96，僅結算轉帳本身）：對應 mm_settle_batches 裡
                                   // 的一筆批次歷史紀錄，供 SplitManager 歷史抽屜定位/一鍵反結算；手動刪除此筆
                                   // 交易時 handleDeleteTransaction 會同步移除對應的 settleBatches 紀錄
@@ -462,7 +463,9 @@ Step 4  → 輸入金額 + 備註 + 自訂標籤 + 儲蓄目標連結 + 不計�
 - 新增貸款時自動建立 `type:'transfer'` 的 recurringItem（帳戶→貸款）
 - 刪除貸款時連動刪除對應 recurringItem
 - AccountModal 4-type 選擇器（現金/銀行/信用卡/貸款）
-- 貸款帳戶 balance 從 `-loanAmount` 開始，每月還款後趨近 0
+- 貸款帳戶 balance＝−剩餘本金；新增時依「目前剩餘本金」欄位或已還期數試算（`estimateLoanPrincipal`）
+- **本息拆分（v5.137）**：`checkRecurring` 對轉入貸款的週期項目用 `splitLoanPayment` 拆成兩筆——本金（transfer，帶 `recurringId`）＋利息（expense，分類 `loan_interest`，不計預算、不帶 `recurringId`），以 `loanPaymentId` 配對、刪除時成對刪除；無息貸款不拆。v5.137 前已入帳的交易不回溯
+- 編輯貸款改「目前剩餘本金」會產生 `#調整` 校正交易（不計入收支）
 
 ## 雲端備份（GAS Web App）
 - POST 必須用 `Content-Type: text/plain`（GAS 不支援 CORS preflight OPTIONS）
@@ -545,9 +548,9 @@ git push -f origin gh-pages
 ```
 
 ### sw.js 版本號規則
-每次更新 `index.html` 時同步遞增，目前為 `v5.136`：
+每次更新 `index.html` 時同步遞增，目前為 `v5.137`：
 ```js
-const CACHE_NAME = 'money-master-v5.136';
+const CACHE_NAME = 'money-master-v5.137';
 ```
 > 版本號不變 → Service Worker 不更新 → 使用者看到舊版
 
