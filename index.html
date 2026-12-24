@@ -9699,22 +9699,26 @@ const getPrevBillDate = (acc, monthsAgo = 0, refDate = new Date()) => {
 // ②週期上邊界（只看 date>結帳日，沒有 <=下次結帳日，跟 ReconcileView.list 的左開右閉區間不一致，
 // 未來日期誤記的交易或對帳頁「移到下期」的交易會被錯誤地仍算進本期）。歸期覆蓋值(reconcileCycleStart)
 // 判斷邏輯與 ReconcileView.list 完全一致（優先於原始 date）。
+// v5.135 修正：
+// ① 繳卡費（真實帳戶 → 此卡的轉帳）不從未出帳扣除——繳費先沖已出帳帳單，原本卻拿去抵銷新消費，導致繳清後
+//    再刷的消費被當成「已出帳」。退款等來自 external_* 虛擬帳戶的轉入仍沖減未出帳。
+// ② 取消週期上邊界：「已出帳＝總欠款－未出帳」，凡是歸在上次結帳日之後的消費（含移到下期、未來日期）都還沒出帳，
+//    排除在外反而會被反推成已出帳
 const calcCardUnbilledAmount = (acc, transactions, refDate = new Date()) => {
     if (!acc.billDay) return 0;
     const lastBillDateStr = getPrevBillDate(acc, 0, refDate);
-    const nextBillDateStr = getPrevBillDate(acc, -1, refDate);
     const totalDebt = Math.abs(acc.balance);
     let unbilled = transactions.filter(t => {
         if (t.payer === 'other' || t.groupId) return false;
         if (!(t.accountId === acc.id || t.targetAccountId === acc.id)) return false;
-        if (t.reconcileCycleStart) return t.reconcileCycleStart === lastBillDateStr;
-        return t.date > lastBillDateStr && t.date <= nextBillDateStr;
+        if (t.reconcileCycleStart) return t.reconcileCycleStart >= lastBillDateStr;
+        return t.date > lastBillDateStr;
     }).reduce((sum, t) => {
         if (t.type === 'expense') return sum + t.amount;
         if (t.type === 'income') return sum - t.amount;
         if (t.type === 'transfer') {
             if (t.accountId === acc.id) return sum + t.amount;
-            if (t.targetAccountId === acc.id) return sum - t.amount;
+            if (t.targetAccountId === acc.id) return String(t.accountId || '').startsWith('external_') ? sum - t.amount : sum;
         }
         return sum;
     }, 0);
@@ -10173,17 +10177,19 @@ const CashflowView = ({ onBack }) => {
                 const diffDays = Math.round((dueDate - today) / 86400000);
                 if (diffDays <= 0) continue;
                 if (diffDays > horizon) break;
-                const totalDebt = Math.abs(acc.balance);
-                let billed = totalDebt;
-                if (acc.billDay) {
-                    // 改呼叫共用函式 calcCardUnbilledAmount（v5.112 稽核修正：原本 inline 計算漏了排除
-                    // 他墊/三方代墊、沒有週期上邊界、也沒處理對帳頁手動移期覆蓋值，跟 openRepayModal／
-                    // ReconcileView.list 的歸期規則不一致）
-                    const unbilled = calcCardUnbilledAmount(acc, transactions, today);
-                    billed = totalDebt - unbilled;
+                // v5.135：先判斷這個繳款日對應哪一期帳單。已出帳那期列「已出帳餘額」（已繳清為 0 就跳過）；
+                // 下一期尚未出帳，列目前累計並標「估」，不再把未出帳消費當成本期應繳
+                const dateStr = `${dueDate.getFullYear()}-${pad(dueDate.getMonth()+1)}-${pad(dueDate.getDate())}`;
+                const billed = calcCardBilledAmount(acc, transactions, today);
+                const isNextBill = acc.billDay && getPrevBillDate(acc, 0, dueDate) > getPrevBillDate(acc, 0, today);
+                if (isNextBill) {
+                    // 本期已列過就只列未出帳；本期繳款日已過而仍有餘額時，一併列入避免漏掉
+                    const amount = list.some(c => c.accId === acc.id) ? Math.abs(acc.balance) - billed : Math.abs(acc.balance);
+                    if (amount > 0) list.push({ accId: acc.id, name: acc.name, date: dateStr, amount, estimated: true });
+                    break;
                 }
-                list.push({ name: acc.name, date: `${dueDate.getFullYear()}-${pad(dueDate.getMonth()+1)}-${pad(dueDate.getDate())}`, amount: billed > 0 ? billed : totalDebt });
-                break;
+                if (billed > 0) list.push({ accId: acc.id, name: acc.name, date: dateStr, amount: billed });
+                if (!acc.billDay) break;
             }
         });
         return list.sort((a, b) => a.date < b.date ? -1 : 1);
@@ -10217,7 +10223,7 @@ const CashflowView = ({ onBack }) => {
                         <div className="text-[10px] text-gray-400 uppercase tracking-widest mb-1">信用卡應繳（參考，未計入合計）</div>
                         {cardDues.map(c => (
                             <div key={c.name + c.date} className="flex justify-between items-center text-xs">
-                                <span className="text-[#333]">{c.name}<span className="text-gray-300 ml-1.5">{c.date.slice(5)} 截止</span></span>
+                                <span className="text-[#333]">{c.name}<span className="text-gray-300 ml-1.5">{c.date.slice(5)} 截止{c.estimated ? '・未出帳，估' : ''}</span></span>
                                 <span className="font-medium text-red-500">${formatMoney(c.amount)}</span>
                             </div>
                         ))}
