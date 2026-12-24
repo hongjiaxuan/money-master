@@ -1,4 +1,4 @@
-const CACHE_NAME = 'money-master-v5.137';
+const CACHE_NAME = 'money-master-v5.138';
 const ASSETS_TO_CACHE = [
     './',
     './index.html',

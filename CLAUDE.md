@@ -1,18 +1,15 @@
 # MoneyMaster 記帳 APP — 專案說明
 
-## 目前狀態（115/11/23 更新）
+## 目前狀態（115/12/24 更新）
 歷史版本紀錄已搬至 docs/STATUS_LOG.md（不自動載入，需要時才讀）
 分支與 main 的位置以 git 為準，不在此記錄
-**做到哪**（只列 git 可證實者）：
-- 最新功能版本 v5.120（commit `d63300c`）
-- 部署：遠端 gh-pages（`48cce33`，115/11/23「Deploy v5.120」）的 index.html、sw.js 與 HEAD 逐位元組一致，sw.js 版本 v5.120；推送方式未查證
-**下一步**（取自原條目，該條目寫於 v5.112，之後是否已處理未查證）：
-- 「新增項目」按鈕 3 種慣例、`RecurringManager` 清單未用 `.muji-card`：使用者尚未指示是否統一（STATUS_LOG 第 6 行）
-- v5.39 稽核第 7、8 項（快速記帳漏 `payer`、系統標籤清單不同步）：留待後續裁示（第 6 行）
-- 其餘待使用者決定，詳見 docs/STATUS_LOG.md 頂端原條目
-**未解/等待**（STATUS_LOG 中標「待…」者）：
-- v5.115 標「待使用者確認後才合併/部署」（STATUS_LOG 第 45 行）
-- v5.110 的 IndexedDB 快取 Babel／全歷史掃描優化：留待使用者確認，git 無相關 commit（STATUS_LOG 第 81 行）
+**做到哪**：
+- v5.133～v5.137「財務口徑五修」已上線：剩餘額度、排除餘額調整、信用卡已出帳、現金流從存款起算、貸款拆本息（決策見 DECISIONS.md 115/12/24）
+- v5.138 財務安全兩指標、儲蓄目標每月應存、對方墊付待扣：是否已部署以 gh-pages 的 sw.js 版本為準
+**下一步／待使用者裁示**（取自舊條目，是否已處理未查證）：
+- 「新增項目」按鈕 3 種慣例、`RecurringManager` 清單未用 `.muji-card`：是否統一
+- v5.39 稽核第 7、8 項（快速記帳漏 `payer`、系統標籤清單不同步）
+- v5.110 的 IndexedDB 快取 Babel／全歷史掃描優化（index.html 內尚無 IndexedDB 程式碼）
 
 ## 開工檢查（每個 session 第一步，先於讀狀態）
 > 目的：防「工作目錄的 index.html 漂移回舊版」被誤改／誤部署（見 LESSONS 115/07/04）。
@@ -30,7 +27,7 @@
 - **開啟方式**：瀏覽器直接開啟，無需伺服器
 - **設計風格**：無印良品 Muji 極簡風（全淺色 6 主題，已無深色模式）
 - **語言**：繁體中文介面
-- **SW 版本**：`money-master-v5.137`（sw.js）
+- **SW 版本**：`money-master-v5.138`（sw.js）
 
 ## 技術棧
 | 技術 | 版本 | 用途 |
@@ -510,6 +507,7 @@ Step 4  → 輸入金額 + 備註 + 自訂標籤 + 儲蓄目標連結 + 不計�
     - 這個政策改變不影響既有「刻意還原再復原」的驗證慣例（寫新測試時仍要驗證測試本身有效），純粹是「要不要順便重跑歷史測試」這件事改成預設不跑、有疑慮才跑。
 19. **任何新增/修改「會異動帳戶真實餘額」的函式，一律檢查是否需要 `payer!=='other' && !groupId` 這道守衛**（v5.112 稽核發現 `handleRefundTransaction` 漏了這道守衛，退款他墊/三方代墊交易會把錢無中生有灌進一個從未被扣過款的真實帳戶，是目前稽核過的所有 bug 裡後果最嚴重的一個）——他墊(`payer:'other'`)／三方代墊(`groupId`存在) 的支出建立當下**刻意不扣真實帳戶餘額**（純債務追蹤，`accountId` 雖指向一個真實帳戶但從未真的被扣過款），任何之後會再去動這筆交易、可能連動改真實帳戶餘額的函式（退款/作廢、刪除、編輯回滾、分帳結清…）都必須比照 `handleSaveTransaction`（建立/編輯回滾分支）與 `handleDeleteTransaction` 既有的寫法，先判斷 `tx.payer!=='other' && !tx.groupId` 才進行餘額異動，否則會憑空生出或吃掉一筆從未真實存在過的金錢。全域搜尋 `payer !== 'other' &&` 可以列出目前所有已知的守衛位置，新增同類函式時拿來對照。
 20. **任何重複出現兩次以上的「信用卡/帳戶金額」計算邏輯，優先抽成共用函式，不要讓同一條規則在多個地方各自重新實作**（v5.112 稽核發現 `openRepayModal` 與 `CashflowView.cardDues` 各自重複一份幾乎相同的「未出帳金額」計算，兩處都漏了跟 `ReconcileView.list` 不一致的排除規則與週期邊界，新增 `calcCardUnbilledAmount` 共用函式統一修正並讓三處從架構上保證同步）——本專案已有多次同類教訓（`getPrevBillDate`／`computeAssetSummary`／`calcSplitReconciliation`／`calcPendingFixedCommitment`／`calcUnbilledInstallments` 皆是因為發現重複計算邏輯漂移才抽出的共用函式），新增類似「同一個數字在多個畫面都需要算一次」的需求時，先搜尋是否已有類似計算、評估能否直接重用或抽出共用函式，而非各自 inline 實作。
+21. **財務共用函式（v5.133～v5.138）**：待扣支出 `calcPendingFixedCommitment`、固定轉帳 `calcFixedTransferCommitment`、週期項目我的份額 `recurringPersonalShare`、近 3 個月月均 `calcRecentExpenseStats`（AI 快照與財務安全共用）、緊急預備金與還債負擔比 `calcFinancialSafety`、目標每月應存 `calcGoalPace`、存款水位 `computeCashRunway`。鐵則：**週期項目入帳前後，剩餘額度與剩餘預算必須相同**，改任一函式都要用同一案例比對入帳前與入帳後
 
 ## GitHub 部署流程
 
@@ -548,9 +546,9 @@ git push -f origin gh-pages
 ```
 
 ### sw.js 版本號規則
-每次更新 `index.html` 時同步遞增，目前為 `v5.137`：
+每次更新 `index.html` 時同步遞增，目前為 `v5.138`：
 ```js
-const CACHE_NAME = 'money-master-v5.137';
+const CACHE_NAME = 'money-master-v5.138';
 ```
 > 版本號不變 → Service Worker 不更新 → 使用者看到舊版
 

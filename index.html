@@ -901,18 +901,7 @@
 
         // Section 3: 月均支出（近3個完整月）——兩個口徑，皆排除 #調整 與 #代購：
         //  含一次性＝全部支出；經常性＝再排除「分類名稱含旅遊」或有 projectId（專案/事件）的支出
-        const months3 = [];
-        for (let i = 1; i <= 3; i++) {
-            const d = new Date(today.getFullYear(), today.getMonth() - i, 1);
-            months3.push(`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`);
-        }
-        const expenseCats = (categories?.expense || []);
-        const travelCatIds = new Set(expenseCats.filter(c => (c.name || '').includes('旅遊')).map(c => c.id));
-        const isOneOff = (t) => !!t.projectId || travelCatIds.has(t.categoryId);
-        const baseExpense = (ym) => (transactions || []).filter(t =>
-            (t.date || '').startsWith(ym) && t.type === 'expense' && !hasTag(t, '#代購') && !hasTag(t, '#調整'));
-        const monthExpenses = months3.map(ym => baseExpense(ym).reduce((s,t) => s + shareOf(t), 0));
-        const monthRecurring = months3.map(ym => baseExpense(ym).filter(t => !isOneOff(t)).reduce((s,t) => s + shareOf(t), 0));
+        const { months3, expenseCats, baseExpense, monthExpenses, monthRecurring } = calcRecentExpenseStats(transactions, categories, today);
         const avgMonthly = Math.round(monthExpenses.reduce((s,v) => s+v, 0) / 3);
         const avgRecurring = Math.round(monthRecurring.reduce((s,v) => s+v, 0) / 3);
         const monthLabels = months3.map(ym => Number(ym.split('-')[1]) + '月');
@@ -4011,6 +4000,9 @@ const ReportsView = ({ onBack, initialTab, onOpenCashflow }) => {
                  debtReceivable, debtPayable, debtItems, realNetWorth };
     }, [accounts, transactions, recurringItems, debts, bsMonth, bsIsCurrent]);
 
+    const safety = useMemo(() => calcFinancialSafety(transactions, recurringItems, accounts, categories, bsData.liquidTotal),
+        [transactions, recurringItems, accounts, categories, bsData]);
+
     const navMonth = (dir) => {
         const [yr, mo] = selectedMonth.split('-').map(Number);
         const now = new Date();
@@ -4356,6 +4348,27 @@ const ReportsView = ({ onBack, initialTab, onOpenCashflow }) => {
                                 </div>
                             </div>
                         </div>
+
+                        {/* 財務安全（v5.138）：只列兩個數字與算式，不做評分（健康分數已定案移除，勿加回） */}
+                        {bsIsCurrent && (
+                            <div className="muji-card p-3 space-y-2">
+                                <div className="text-[10px] text-gray-400 uppercase tracking-widest">財務安全（近 3 個完整月平均）</div>
+                                <div>
+                                    <div className="flex justify-between items-center">
+                                        <span className="text-xs text-gray-500">緊急預備金</span>
+                                        <span className={`text-sm font-medium tabular-nums ${safety.months !== null && safety.months < 3 ? 'text-red-500' : 'text-[#333]'}`}>{safety.months === null ? '資料不足' : `${safety.months} 個月`}</span>
+                                    </div>
+                                    <div className="text-[11px] text-gray-400 mt-0.5">{safety.months === null ? '需要至少 1 個完整月的支出紀錄' : `存款 $${formatMoney(bsData.liquidTotal)} ÷ 每月必要支出 $${formatMoney(safety.need)}（生活 $${formatMoney(safety.avgLiving)}＋還款 $${formatMoney(safety.repayment)}），建議 3～6 個月`}</div>
+                                </div>
+                                <div className="pt-2 border-t border-gray-100">
+                                    <div className="flex justify-between items-center">
+                                        <span className="text-xs text-gray-500">還債負擔比</span>
+                                        <span className={`text-sm font-medium tabular-nums ${safety.debtRatio !== null && safety.debtRatio > 33 ? 'text-red-500' : 'text-[#333]'}`}>{safety.debtRatio === null ? '資料不足' : `${safety.debtRatio}%`}</span>
+                                    </div>
+                                    <div className="text-[11px] text-gray-400 mt-0.5">{safety.debtRatio === null ? '需要至少 1 個完整月的收入紀錄' : `每月還款 $${formatMoney(safety.repayment)}＋分期 $${formatMoney(safety.installment)} ÷ 月收入 $${formatMoney(safety.avgIncome)}，建議不超過三分之一`}</div>
+                                </div>
+                            </div>
+                        )}
 
                         {!bsIsCurrent && (
                             <div className="text-[11px] text-gray-500 px-1">※ 代墊調和、未出帳分期、借還款無法回推歷史，以下三項為「目前狀態」，不計入上方月底帳面淨值</div>
@@ -5725,7 +5738,7 @@ const SavingsGoalDetailView = ({ goalId, onBack, onEditTransaction }) => {
                         </div>
                     </div>
                 )}
-                {goal.deadline && <div className="text-xs text-gray-400 mb-3">截止日期：{goal.deadline}</div>}
+                {goal.deadline && <div className="mb-3"><div className="text-xs text-gray-400">截止日期：{goal.deadline}</div>{isCurrentYm && <GoalPaceLine goal={goal} detailed />}</div>}
                 {/* 年月篩選 + 本月存入/支出淨額 */}
                 <div className="flex items-center justify-between mt-3">
                     <div className="flex gap-2">
@@ -5815,6 +5828,7 @@ const SavingsGoalManager = ({ onBack }) => {
                                 <span>${(g.currentAmount||0).toLocaleString()} <span style={{color:g.color||'#5CB85C'}}>({pct}%)</span></span>
                                 <span>目標 ${g.targetAmount.toLocaleString()}</span>
                             </div>
+                            <GoalPaceLine goal={g} />
                         </div>
                     );
                 })}
@@ -10128,6 +10142,9 @@ const calcNextPeriodAmount = (item) => {
     const base = (isLastPeriod && item.lastPeriodAmount != null) ? Number(item.lastPeriodAmount) : Number(item.amount);
     return base + Number(item.interest || 0);
 };
+// 週期項目中屬於我的份額，與 checkRecurring 入帳時寫入的 splitMyShare 同一規則：代購 0、我墊/對方墊付對半、其餘全額
+const recurringPersonalShare = (item, total) => item.payer === 'advance' ? 0
+    : (item.payer === 'me' || item.payer === 'other') ? Math.round(total / 2) : total;
 // 本月（或指定月份）尚未自動入帳、但已排定的「剛性義務／信用卡分期」預定扣款額（個人實質負擔，已依分攤
 // 比例折算）。供 ReportsView.monthlyReport 的 pendingFixed 與 HomeView 的「剩餘預算」共用，避免同一條
 // 業務規則各寫一份而之後漂移（v5.97）。targetMonth 早於目前月份時視為 0（過去月份沒有「待扣」這個概念）
@@ -10143,11 +10160,8 @@ const calcPendingFixedCommitment = (recurringItems, accounts, targetMonth, forBu
         const acc = (accounts || []).find(a => a.id === item.accountId);
         const isCardInstallment = item.totalPeriods > 0 && acc?.type === 'liability';
         if (!item.isFixedObligation && !isCardInstallment) return;
-        if (item.payer === 'other') return; // 對方墊付全額，非我的負擔
-
-        const totalAmount = calcNextPeriodAmount(item);
-        const personalAmount = item.payer === 'advance' ? 0 : item.payer === 'me' ? Math.round(totalAmount / 2) : totalAmount;
-        pendingFixed += personalAmount;
+        // v5.138：對方墊付也有我的一半（checkRecurring 入帳時 splitMyShare＝對半），入帳前同樣先扣，額度才不會在入帳當下下降
+        pendingFixed += recurringPersonalShare(item, calcNextPeriodAmount(item));
     });
     return pendingFixed;
 };
@@ -10173,6 +10187,90 @@ const calcFixedTransferCommitment = (transactions, recurringItems, accounts, tar
         qualifies(item, !!item.isFixedObligation)
     ).reduce((s, item) => s + calcNextPeriodAmount(item), 0);
     return { billed, pending };
+};
+// 近 3 個完整月的個人支出統計（v5.138 自 AI 快照抽出，供快照與財務中心「財務安全」共用）。皆排除 #調整 與 #代購；
+// 經常性＝再排除「分類名稱含旅遊」或有 projectId（專案/事件）的支出。陣列順序為上個月、上上個月、三個月前
+const calcRecentExpenseStats = (transactions, categories, today = new Date()) => {
+    const hasTag = (t, tag) => (t.tags || []).includes(tag);
+    const shareOf = (t) => t.splitMyShare !== undefined ? t.splitMyShare
+        : ((t.payer === 'me' || hasTag(t, '#分帳')) ? Math.round(t.amount / 2) : t.amount);
+    const months3 = [1, 2, 3].map(i => {
+        const d = new Date(today.getFullYear(), today.getMonth() - i, 1);
+        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    });
+    const expenseCats = (categories?.expense || []);
+    const travelCatIds = new Set(expenseCats.filter(c => (c.name || '').includes('旅遊')).map(c => c.id));
+    const isOneOff = (t) => !!t.projectId || travelCatIds.has(t.categoryId);
+    const baseExpense = (ym) => (transactions || []).filter(t =>
+        (t.date || '').startsWith(ym) && t.type === 'expense' && !hasTag(t, '#代購') && !hasTag(t, '#調整'));
+    const sum = (list) => list.reduce((s, t) => s + shareOf(t), 0);
+    return { months3, expenseCats, baseExpense, sum,
+        monthExpenses: months3.map(ym => sum(baseExpense(ym))),
+        monthRecurring: months3.map(ym => sum(baseExpense(ym).filter(t => !isOneOff(t)))) };
+};
+// 財務安全指標（v5.138，財務中心資產負債表用，純唯讀）：
+// ① 緊急預備金月數＝存款 ÷（經常性月支出＋貸款/固定還款月付）
+// ② 還債負擔比＝（貸款/固定還款月付＋信用卡分期個人份額）÷ 月收入
+// 還款＝轉入貸款帳戶，或有期數且非每年續約的週期轉帳（如就學貸款；定義同 calcFixedTransferRemaining）；排除信用卡轉出(代刷)與轉入(繳卡費)。
+// 貸款利息已含在月付內，故自經常性支出扣除，避免重複。沒有資料的月份不納入平均；完全沒資料時回傳 null
+const calcFinancialSafety = (transactions, recurringItems, accounts, categories, liquidTotal, today = new Date()) => {
+    const { months3, baseExpense, sum, monthRecurring } = calcRecentExpenseStats(transactions, categories, today);
+    const avgOf = (values) => { const v = values.filter(x => x > 0); return v.length ? Math.round(v.reduce((s, x) => s + x, 0) / v.length) : 0; };
+    const avgLiving = avgOf(months3.map((ym, i) => monthRecurring[i] - sum(baseExpense(ym).filter(t => t.categoryId === LOAN_INTEREST_CATEGORY.id && !t.projectId))));
+    const avgIncome = avgOf(months3.map(ym => (transactions || []).filter(t => (t.date || '').startsWith(ym) && t.type === 'income'
+        && t.categoryId !== 'reimbursement' && !isAdjustmentTx(t) && !(t.tags || []).includes('#代購')).reduce((s, t) => s + t.amount, 0)));
+    const typeOf = (id) => (accounts || []).find(a => a.id === id)?.type;
+    const nowYm = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}`;
+    let repayment = 0, installment = 0;
+    (recurringItems || []).forEach(item => {
+        if (item.active === false || (item.startDate && item.startDate > nowYm)) return;
+        const limited = item.totalPeriods > 0;
+        if (limited && (item.executedPeriods || 0) >= item.totalPeriods) return;
+        const monthly = Number(item.amount || 0) + Number(item.interest || 0);
+        const src = typeOf(item.accountId), tgt = typeOf(item.targetAccountId);
+        if (item.type === 'transfer') {
+            if (src && src !== 'liability' && tgt !== 'liability' && (tgt === 'loan' || (limited && !item.isRecurringAnnual))) repayment += monthly;
+        } else if ((item.type || 'expense') === 'expense' && limited && !item.isRecurringAnnual && src === 'liability') {
+            installment += recurringPersonalShare(item, monthly);
+        }
+    });
+    const need = avgLiving + repayment;
+    return { avgLiving, avgIncome, repayment, installment, need,
+        months: avgLiving > 0 ? Math.floor(liquidTotal / need * 10) / 10 : null,
+        debtRatio: avgIncome > 0 ? Math.round((repayment + installment) / avgIncome * 100) : null };
+};
+// 儲蓄目標進度步調（v5.138）：每月應存＝本月月初的差額 ÷ 剩餘月數（含本月），本月存了多少都不會改變當月的應存金額。
+// 無截止日或已達標回傳 null；recentAvg 為近 3 個完整月平均（自首筆連結交易起算），沒有紀錄時為 null
+const calcGoalPace = (goal, transactions, today = new Date()) => {
+    const remaining = (goal.targetAmount || 0) - (goal.currentAmount || 0);
+    const m = /^(\d{4})-(\d{2})/.exec(goal.deadline || '');
+    if (!m || remaining <= 0) return null;
+    const ymOf = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    if (goal.deadline < `${ymOf(today)}-${String(today.getDate()).padStart(2, '0')}`) return { overdue: true, remaining };
+    const months = (Number(m[1]) - today.getFullYear()) * 12 + Number(m[2]) - today.getMonth();
+    const linked = (transactions || []).filter(t => t.linkedGoalId === goal.id && goalDelta(t) !== 0);
+    const net = (ym) => linked.filter(t => (t.date || '').startsWith(ym)).reduce((s, t) => s + goalDelta(t), 0);
+    const savedThisMonth = net(ymOf(today));
+    const firstYm = linked.reduce((min, t) => t.date < min ? t.date : min, '9999').slice(0, 7);
+    const past = [1, 2, 3].map(i => ymOf(new Date(today.getFullYear(), today.getMonth() - i, 1))).filter(ym => ym >= firstYm);
+    return { overdue: false, remaining, months, savedThisMonth,
+        monthly: Math.ceil(Math.max(0, remaining + savedThisMonth) / months),
+        recentAvg: past.length ? Math.round(past.reduce((s, ym) => s + net(ym), 0) / past.length) : null };
+};
+const GoalPaceLine = ({ goal, detailed = false }) => {
+    const { transactions } = React.useContext(DataContext);
+    const pace = calcGoalPace(goal, transactions);
+    if (!pace) return null;
+    if (pace.overdue) return <div className="text-xs text-red-500 mt-1.5">已過截止日，還差 ${formatMoney(pace.remaining)}</div>;
+    const behind = pace.recentAvg !== null && pace.recentAvg < pace.monthly;
+    return (
+        <div className="text-xs text-gray-500 mt-1.5">
+            <div>每月需存 <span className="font-medium text-[#333] tabular-nums">${formatMoney(pace.monthly)}</span>（含本月剩 {pace.months} 個月）</div>
+            {detailed && <div className="mt-0.5">本月已存 {pace.savedThisMonth < 0 ? '-' : ''}${formatMoney(Math.abs(pace.savedThisMonth))}
+                {pace.recentAvg !== null && <span className={behind ? 'text-red-500' : ''}>　近 3 個月平均 {pace.recentAvg < 0 ? '-' : ''}${formatMoney(Math.abs(pace.recentAvg))}，{behind ? '進度落後' : '進度足夠'}</span>}
+            </div>}
+        </div>
+    );
 };
 // 私人借還款（DebtManager／mm_debts）按聯絡人彙總的未結清淨額——debtReceivable 加總對方欠我（net>0）的部分，
 // debtPayable 加總我欠對方（net<0）的部分；重用既有 DEBT_KIND_META 正負號慣例（跟 debtNet／DebtManager 同一套規則）。
@@ -10992,6 +11090,7 @@ const renderAccountCard = (acc) => {
                                             <span>${formatMoney(g.currentAmount)}</span>
                                             <span>目標 ${formatMoney(g.targetAmount)}</span>
                                         </div>
+                                        <GoalPaceLine goal={g} />
                                     </div>
                                 );
                             })}
