@@ -1,0 +1,21 @@
+# 已人工確認為假資料或技術數字，格式：檔案路徑|命中文字
+CLAUDE.md|1,000 元
+CLAUDE.md|11,600
+DECISIONS.md|20,000
+LESSONS.md|5,000
+LESSONS.md|$500
+LESSONS.md|$1,000
+LESSONS.md|$1,500
+LESSONS.md|6,500
+code_review_記帳APP.md|9,231
+code_review_記帳APP.md|7,207
+index.html|1,000 元
+index.html|300 元
+index.html|900 元
+index.html|450 元
+index.html|600 元
+index.html|1,200 元
+index.html|2,000 元
+index.html|6,000 元
+index.html|$900
+index.html|$450
