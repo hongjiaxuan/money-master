@@ -1,7 +1,8 @@
 # MoneyMaster 記帳 APP — 專案說明
 
 ## 目前狀態（115/12/30 更新）
-**待試用**：v5.142 刪除分類／子分類可整批移轉（在開發分支，尚未合併 main、未部署）；使用者確認後才部署
+**待試用**：v5.142 刪除分類／子分類可整批移轉、v5.143 拆單改成白話輸入（都在開發分支，尚未合併 main、未部署）；使用者確認後才部署
+**待討論**：拆單試用後，再決定是否把「誰付錢／算誰的」套用到一般記帳
 **做到哪**：v5.141 已上線，使用者確認手機版本、資料與雲端備份正常。舊 repo 已改名 `money-master-archive` 並轉私有，本 repo 沒有舊歷史，網址不變
 **下一步**：使用者在電腦重新 clone 並啟用個資檢查；第一次執行 `deploy.bat` 時核對畫面（v5.141 改過，尚未在 Windows 實測）
 **等待**：使用者自行刪除 Apps Script 的 `discoverCardRewards` 觸發條件；`deploy.bat` 成功部署一次後，再決定是否刪除封存 repo
@@ -70,8 +71,9 @@ const { useState, useMemo, useEffect, useRef, useCallback } = React;
   DebtManager            借還款追蹤（對象清單/詳情/DebtEntryModal，在 AssetsView 前）
   ReceiptSplitPanel  收據拆單（記帳視窗第四個分頁，僅新增交易時顯示；以 splitView 旗標提前 return，刻意不新增 type 值）
                      存檔走 handleSaveReceiptSplit（一次 set，勿改成迴圈連呼 handleSaveTransaction，會因閉包讀舊 state 互相覆蓋）
-                     分帳區塊依「實際生效的分帳方式」顯示（逐列覆寫優先）；多人分帳逐列選人、各自輸入金額，我的份額＝該列金額−Σ各人
-                     不支援外幣、分期；多人分帳不支援退款
+                     v5.143 起整張收據選一次「誰付錢、跟誰分」，每列點「我的／平分／某人的／自訂」，由 buildTxList 換算成既有 payer；
+                     畫面摘要與存檔共用 buildTxList＋calcSplitReconciliation，勿另寫公式；各列合計須等於總額才能存檔（已定案，勿自動補差額）
+                     對方付只支援兩人，對方自己的東西不建立交易；不支援外幣、分期；多人分帳不支援退款
   TransactionModal   記帳 Modal（複雜多步驟元件，勿拆分）
   QuickAddSheet      快速記帳扇形選單
   AccountModal       帳戶新增/編輯（含貸款類型表單）
