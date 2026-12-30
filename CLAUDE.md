@@ -1,7 +1,7 @@
 # MoneyMaster 記帳 APP — 專案說明
 
 ## 目前狀態（115/12/30 更新）
-**待試用**：v5.142 刪除分類／子分類可整批移轉、v5.144～v5.145 拆單重做（打金額→點算誰的）與分帳對象排序（使用者暫定可行）、v5.146 記帳選單換步驟回到第 1 頁、v5.147 切成收入／轉帳時清除分帳設定、v5.148 三方代墊重做（都在開發分支，尚未合併 main、未部署）；使用者確認後才部署
+**待試用**：v5.142 刪除分類／子分類可整批移轉、v5.144～v5.145 拆單重做（打金額→點算誰的）與分帳對象排序（使用者暫定可行）、v5.146 記帳選單換步驟回到第 1 頁、v5.147 切成收入／轉帳時清除分帳設定、v5.148 三方代墊重做（使用者確認可以）、v5.149 分帳選單拿掉多人分帳（都在開發分支，尚未合併 main、未部署）；使用者確認後才部署
 **待討論**：分帳選項名稱是否改成和拆單一致（我的／平分／代購／對方付）
 **做到哪**：v5.141 已上線，使用者確認手機版本、資料與雲端備份正常。舊 repo 已改名 `money-master-archive` 並轉私有，本 repo 沒有舊歷史，網址不變
 **下一步**：使用者在電腦重新 clone 並啟用個資檢查；第一次執行 `deploy.bat` 時核對畫面（v5.141 改過，尚未在 Windows 實測）
@@ -389,7 +389,7 @@ Step 4  → 輸入金額 + 備註 + 自訂標籤 + 儲蓄目標連結 + 不計�
 9. **不計預算交易** — `excludeFromBudget: true` 的交易：月總支出/圓餅圖仍顯示，但排除於所有預算計算（LocalChartAnalysis、MoneyPet、TransactionModal 提示）
 10. **多幣別為交易級純顯示** — `amount` 永遠是換算後 TWD；`fxAmount/fxCurrency/fxRate` 僅供顯示，任何統計/餘額勿讀 fx 欄位。外幣金額走內建數字鍵盤（handleNumPad 在 fxCurrency 有值時 AC/back/數字改寫 fxAmountStr，OK 仍讀 amountStr 由同步 effect 維持）；匯率自動抓 open.er-api.com（離線退回快取/手動）
 11. **交付流程** — 新功能先交付 index.html 給使用者下載試用，確認後才合併 main + 部署 gh-pages（不自動部署）
-12. **多人分帳（`payer:'multi'`）v1 邊界** — 不支援退款（`openRefund` 會擋）、不支援分期；統計公式（第 8 點）**不需要**額外改動，因為 `splitMyShare` 在建立當下已算好且此後不會漂移（收款/結算只改 `splitDetails` 裡個別 entry，不動交易本身的 `splitMyShare`），第 8 點的既有 fallback 公式本就會直接命中 `splitMyShare !== undefined` 分支
+12. **多人分帳（`payer:'multi'`）v1 邊界** — v5.149 起不能新增（改用拆單），只有編輯既有多人分帳時才出現選項；查看、編輯、收款、結清的程式都要保留；不支援退款（`openRefund` 會擋）、不支援分期；統計公式（第 8 點）**不需要**額外改動，因為 `splitMyShare` 在建立當下已算好且此後不會漂移（收款/結算只改 `splitDetails` 裡個別 entry，不動交易本身的 `splitMyShare`），第 8 點的既有 fallback 公式本就會直接命中 `splitMyShare !== undefined` 分支
 13. **編輯任何交易時，`TransactionModal` 的 `splitMode` 初始化務必涵蓋所有 `payer` 值域**（`'none'|'me'|'other'|'advance'|'multi'`）——v5.33 前漏了 `'multi'`，導致編輯多人分帳交易會靜默清空 `splitDetails`（`handleSaveTransaction` 是整包覆蓋、非合併，任何未被 `onSave` 帶到的欄位都會消失）。日後新增 `payer` 值域時務必同步檢查這個判斷式
 14. **新增金額類輸入欄位一律用 `CurrencyInput`（v5.63 起），不要用 `<input type="number">`** — `CurrencyInput`（跟 `Icon`/`Btn` 同區塊定義）對外資料契約與原生 number input 完全一樣（`value`/`onChange` 收送純數字字串），差別只是顯示層會即時套用千分位逗號（`formatWithCommasLive`），呼叫方式 `<CurrencyInput value={x} onChange={setX} .../>`（`onChange` 直接收字串，不用再包一層 `e => setX(e.target.value)`）。日期/期數/百分比利率等非金額數值欄位仍用原生 `<input type="number">`，不要套用 `CurrencyInput`。純顯示（非輸入）的金額一律呼叫 `formatMoney()`，包含 canvas `ctx.fillText` 裡的金額——這裡最容易漏，canvas 沒有 CSS，千分位一定要在組字串時手動呼叫
 15. **任何地方需要「總資產/總負債/淨值」或「應收/應付代墊款」，一律呼叫 `computeAssetSummary(accounts)` / `calcSplitReconciliation(transactions)`（v5.75 新增的 module 級純函式），不要另外重寫一份計算** — 這兩個函式正是 `AssetsView` 頂部數字與「財務中心」資產負債表數字之所以能保證分毫不差的原因：兩邊呼叫同一份程式碼，不是各自維護一份公式再靠測試盯著同步。`computeAssetSummary` 定義在 `computeCashflowProjection` 之前（純函式區塊）；`calcSplitReconciliation` 重用 `SplitManager` 既有的 `effectiveAmount`／`expectedCollectible`／全額判斷規則但掃描全部交易（非單一聯絡人 tab），回傳 `{totalReceivable, totalPayable, receivableItems, payableItems}`。`DebtManager`（`mm_debts`）的借還款追蹤不計入這兩個函式，跟既有 `debtSummary`「不計入淨資產」定位一致

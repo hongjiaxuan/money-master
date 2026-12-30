@@ -203,7 +203,7 @@
         const { useState, useMemo, useEffect, useRef, useCallback } = React;
 
         // --- 應用程式版本號（每次功能變動時同步更新此處與 sw.js 的 CACHE_NAME）---
-        const APP_VERSION = 'v5.148'; // 與 sw.js 的 CACHE_NAME 同步，verify_build.js 會檢查
+        const APP_VERSION = 'v5.149'; // 與 sw.js 的 CACHE_NAME 同步，verify_build.js 會檢查
 
         // --- 安全數學表達式計算（取代 new Function eval，避免安全漏洞）---
         const safeMathEval = (expr) => {
@@ -4268,12 +4268,12 @@ const ONBOARDING_PAGES = [
     },
     {
         title: '三方代墊：更複雜的墊款關係',
-        desc: '情境：你先幫朋友墊付了 2,000 元，但這筆錢其實要再跟伴侶一起分攤。這種「一筆錢牽涉兩個人」的情境，點記帳畫面上的「三方代墊」按鈕，一次建立兩筆：一筆是你欠朋友的，一筆是伴侶欠你的份額。',
+        desc: '情境：朋友先幫你付了 2,000 元，但這筆錢其實要跟伴侶一起分攤。點「分帳」分頁右上角的「代墊」，一次建立兩筆：一筆是你欠朋友的，一筆是伴侶欠你的份額。',
         icon: 'users',
     },
     {
-        title: '多人分帳：一筆錢，多人各自分攤不同金額',
-        desc: '情境：家庭旅遊訂房花了 6,000 元，四個人分攤金額不一樣。分帳方式選「多人分帳」，可逐一輸入每個人該付的金額，每個人的收款狀態各自獨立追蹤，互不影響。',
+        title: '拆單：一張收據，分給不同的人',
+        desc: '情境：大賣場買了 6,000 元，有自己的、要平分的，也有幫朋友買的。點「＋」後選「拆單」，輸入總額，再逐項打金額並點是誰的。合計等於總額才能存檔，每個人該還的錢會出現在「分帳」分頁。',
         icon: 'grid',
     },
     {
@@ -5859,7 +5859,7 @@ const SplitContactManager = ({ onBack }) => {
                 <h2 className="text-xl font-medium">分帳對象</h2>
             </div>
             <div className="flex-1 overflow-y-auto p-4 pb-24">
-            <p className="text-xs text-gray-400 mb-4 shrink-0">同時作為「他墊」的墊付人、「代購」的委託人、「多人分帳」的分攤對象</p>
+            <p className="text-xs text-gray-400 mb-4 shrink-0">同時作為「他墊」的墊付人、「代購」的委託人、「拆單」與「三方代墊」的對象</p>
             <div className="shrink-0 flex gap-2 mb-4">
                 <input value={input} onChange={e=>setInput(e.target.value)} onKeyDown={e=>e.key==='Enter'&&handleAdd()} placeholder="新增聯絡人名稱" className="flex-1 border-b border-gray-300 bg-transparent py-2 text-sm outline-none text-[#333]"/>
                 <Btn variant="primary" onClick={handleAdd}>新增</Btn>
@@ -6606,7 +6606,7 @@ const SplitContactManager = ({ onBack }) => {
                         { id: 'me', label: '我墊分攤', icon: <Icon name="split" size={24} className="text-[#333]"/> },
                         { id: 'advance', label: '幫人代購', icon: <Icon name="shoppingBag" size={24} className="text-[#5CB85C]"/> },
                         { id: 'multi', label: '多人分帳', icon: <Icon name="split" size={24} className="text-[#8B5FBF]"/> },
-                    ].filter(o => !(initialData?.groupId && o.id === 'multi')); // 三方代墊交易編輯時不提供多人分帳選項
+                    ].filter(o => o.id !== 'multi' || initialData?.payer === 'multi'); // v5.149：多人分帳改用拆單，只有編輯既有多人分帳時才保留此選項
                     const onSelect = (id) => {
                         setSplitMode(id);
                         if (id === 'other') setStep(4);
@@ -6696,7 +6696,7 @@ const SplitContactManager = ({ onBack }) => {
                     { id: 'other', label: '他墊', icon: 'userCheck' },
                     { id: 'advance', label: '代購', icon: 'shoppingBag' },
                     { id: 'multi', label: '多人分帳', icon: 'split' },
-                ].filter(o => !(initialData?.groupId && o.id === 'multi')); // 三方代墊交易編輯時不提供多人分帳選項，與扇形選單既有規則一致
+                ].filter(o => o.id !== 'multi' || initialData?.payer === 'multi'); // 與扇形選單同一規則（v5.149）
                 return (
                     <div className="flex gap-1.5 overflow-x-auto no-scrollbar">
                         {options.map(o => (
