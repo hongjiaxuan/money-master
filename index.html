@@ -203,7 +203,7 @@
         const { useState, useMemo, useEffect, useRef, useCallback } = React;
 
         // --- 應用程式版本號（每次功能變動時同步更新此處與 sw.js 的 CACHE_NAME）---
-        const APP_VERSION = 'v5.147'; // 與 sw.js 的 CACHE_NAME 同步，verify_build.js 會檢查
+        const APP_VERSION = 'v5.148'; // 與 sw.js 的 CACHE_NAME 同步，verify_build.js 會檢查
 
         // --- 安全數學表達式計算（取代 new Function eval，避免安全漏洞）---
         const safeMathEval = (expr) => {
@@ -6541,9 +6541,6 @@ const SplitContactManager = ({ onBack }) => {
                 return <ReceiptSplitPanel accounts={accounts} categories={categories} renderTabs={renderTypeTabs} onClose={onClose} />;
             }
 
-            // 支出選完分類直接選帳戶（v5.147）：分帳預設「個人支出」，要分帳時在金額頁點數字鍵旁的「分帳」再開扇形；收入維持 Step 2 選存入帳戶
-            const stepAfterCategory = type === 'expense' ? 3 : 2;
-
             // Step 1: 選擇分類 (或轉出帳戶)
             if (step === 1) { 
                 let items = [];
@@ -6568,7 +6565,7 @@ const SplitContactManager = ({ onBack }) => {
                         setSelectedCatId(id); 
                         const cat = activeCategories.find(c => c.id === id);
                         if (cat && cat.subCategories && cat.subCategories.length > 0) { setStep(1.5); } 
-                        else { setSelectedSubCatId(null); setStep(stepAfterCategory); } 
+                        else { setSelectedSubCatId(null); setStep(2); } 
                     };
                 }
                 return renderFanMenu(items, onSelect, title, null);
@@ -6578,7 +6575,7 @@ const SplitContactManager = ({ onBack }) => {
             if (step === 1.5 && type !== 'transfer') {
                 const currentCat = (type === 'expense' ? categories.expense : categories.income).find(c => c.id === selectedCatId) || {};
                 const items = (currentCat.subCategories || []).map(sub => ({ id: sub.id, label: sub.name, icon: <span className="text-sm font-bold text-gray-500">{sub.name[0]}</span> }));
-                const onSelect = (id) => { setSelectedSubCatId(id); setStep(stepAfterCategory); };
+                const onSelect = (id) => { setSelectedSubCatId(id); setStep(2); };
                 return renderFanMenu(items, onSelect, `${currentCat.name} - 細項`, () => setStep(1));
             }
 
@@ -6602,7 +6599,7 @@ const SplitContactManager = ({ onBack }) => {
                     };
                     return renderFanMenu(items, onSelect, title, onBack);
                 } else {
-                    // 支出流程：選擇付款人（v5.147 起只從金額頁進入，帳戶已選好，選完或返回都回金額頁）
+                    // 支出流程：選擇付款人
                     const items = [
                         { id: 'other', label: '對方墊付', icon: <Icon name="userCheck" size={24} className="text-[#333]"/> },
                         { id: 'none', label: '個人支出', icon: <Icon name="users" size={24} className="text-gray-400"/> },
@@ -6612,9 +6609,13 @@ const SplitContactManager = ({ onBack }) => {
                     ].filter(o => !(initialData?.groupId && o.id === 'multi')); // 三方代墊交易編輯時不提供多人分帳選項
                     const onSelect = (id) => {
                         setSplitMode(id);
-                        setStep(4);
+                        if (id === 'other') setStep(4);
+                        else setStep(3);
                     };
-                    const onBack = () => setStep(4);
+                    const onBack = () => {
+                        const cat = categories.expense.find(c => c.id === selectedCatId);
+                        setStep(cat && cat.subCategories && cat.subCategories.length > 0 ? 1.5 : 1);
+                    };
                     return renderFanMenu(items, onSelect, "付款人 / 分帳", onBack);
                 }
             }
@@ -6625,10 +6626,7 @@ const SplitContactManager = ({ onBack }) => {
                 // ★ 修改 6：改用 sortedAccounts
                 const items = sortedAccounts.map(acc => ({ id: acc.id, label: acc.name, icon: <Icon name={acc.type === 'cash' ? 'banknote' : acc.type === 'liability' ? 'creditCard' : 'wallet'} size={24} className="text-gray-600"/> }));
                 const onSelect = (id) => { setSelectedAcc(id); setStep(4); };
-                const onBack = () => {
-                    const cat = categories.expense.find(c => c.id === selectedCatId);
-                    setStep(cat && cat.subCategories && cat.subCategories.length > 0 ? 1.5 : 1);
-                };
+                const onBack = () => setStep(2); 
                 return renderFanMenu(items, onSelect, title, onBack);
             }
 
@@ -6643,6 +6641,7 @@ const SplitContactManager = ({ onBack }) => {
             const handleBackFromAmount = () => {
                 if (type === 'transfer') setStep(2);
                 else if (type === 'income') setStep(2);
+                else if (splitMode === 'other') setStep(2);
                 else setStep(3);
             };
 
@@ -7341,6 +7340,37 @@ const QuickEntryModal = ({ template, onClose, onSave }) => {
 };
 
 // ==========================================
+// 共用計算機鍵盤（v5.148 從拆單抽出，拆單與三方代墊共用；邏輯與記帳畫面的 handleNumPad 一致）
+// 金額一律存「算式字串」，可含 + - * /
+// ==========================================
+// 算式 → 數值（取到小數 2 位；算式不完整時忽略結尾運算子）
+const evalCalcAmount = (str) => { const v = safeMathEval(str); return (typeof v === 'number' && isFinite(v)) ? Math.round(v * 100) / 100 : 0; };
+// 顯示用：數字加千分位、*,/ 顯示成 ×,÷
+const formatCalcExpr = (str) => String(str).replace(/(\d+)(\.\d*)?/g, (m, a, b) => Number(a).toLocaleString('en-US') + (b || '')).replace(/\*/g, '×').replace(/\//g, '÷');
+// 按一個鍵之後的算式字串
+const nextCalcBuffer = (buf, val) => {
+    const OPS = ['+', '-', '*', '/'];
+    if (val === 'AC') return '0';
+    if (val === 'back') return buf.length > 1 ? buf.slice(0, -1) : '0';
+    if (val === '=') return String(evalCalcAmount(buf));
+    if (OPS.includes(val)) return buf === '0' ? buf : OPS.includes(buf.slice(-1)) ? buf.slice(0, -1) + val : buf + val;
+    if (val === '.') return (buf.split(/[+\-*/]/).pop() || '').includes('.') ? buf : buf + '.';
+    if (val === '00') return buf === '0' ? '0' : buf + '00';
+    return buf === '0' ? val : buf + val;
+};
+// 4×5 按鍵；右下角主鍵送出 'MAIN'
+const CalcKeys = ({ onPress, mainLabel }) => (
+    <div className="flex-1 grid grid-cols-4 gap-1.5 content-end">
+        {[['AC','AC'],['⌫','back'],['00','00'],['÷','/'],['7','7'],['8','8'],['9','9'],['×','*'],['4','4'],['5','5'],['6','6'],['-','-'],['1','1'],['2','2'],['3','3'],['+','+'],['0','0'],['.','.'],['=','='],[mainLabel,'MAIN']].map(([disp, val]) => (
+            <button key={val} type="button" onClick={() => onPress(val)}
+                className={`rounded-lg font-light h-11 flex items-center justify-center muji-button numpad-key ${val === 'MAIN' ? 'bg-[#333] text-white text-sm shadow-md' : 'bg-[#F9F9F9] text-[#333] text-lg'}`}>
+                {disp}
+            </button>
+        ))}
+    </div>
+);
+
+// ==========================================
 // 收據拆單面板（v5.126；v5.144 改版）— 嵌在原本記帳視窗的第四個分頁「拆單」。
 // 主要情境：大賣場一張收據混著「我的、和伴侶平分、替 A／B／C 代購」。照著收據由上往下打金額，
 // 點「算誰的」就歸類；同一人同一分類自動累加成一行（一行＝一筆交易），不用逐列新增。
@@ -7380,11 +7410,8 @@ const ReceiptSplitPanel = ({ accounts, categories, renderTabs, onClose }) => {
         if (el && el.scrollIntoView) el.scrollIntoView({ block: 'nearest' });
     }, [lastGroup, items]);
 
-    const OPS = ['+', '-', '*', '/'];
-    // 算式 → 數值（取到小數 2 位；算式不完整時忽略結尾運算子）
-    const evalAmt = (str) => { const v = safeMathEval(str); return (typeof v === 'number' && isFinite(v)) ? Math.round(v * 100) / 100 : 0; };
-    // 顯示用：數字加千分位、*,/ 顯示成 ×,÷
-    const fmtExpr = (str) => String(str).replace(/(\d+)(\.\d*)?/g, (m, a, b) => Number(a).toLocaleString('en-US') + (b || '')).replace(/\*/g, '×').replace(/\//g, '÷');
+    const evalAmt = evalCalcAmount;
+    const fmtExpr = formatCalcExpr;
     const cents = (str) => Math.round(evalAmt(str) * 100);
 
     // 以「分」為單位比對，避免浮點誤差讓差額永遠差一點點
@@ -7458,23 +7485,12 @@ const ReceiptSplitPanel = ({ accounts, categories, renderTabs, onClose }) => {
         showConfirm('放棄這張收據？', `已輸入 ${items.length} 項，關閉後不會保留。`, onClose);
     };
 
-    // --- 計算機鍵盤（邏輯與記帳畫面的 handleNumPad 一致：AC/back/=/運算子/小數點/00）---
+    // --- 計算機鍵盤（共用 nextCalcBuffer／CalcKeys）---
     const press = (val) => {
         if (typeof triggerHaptic === 'function') { try { triggerHaptic(); } catch (e) {} }
-        const buf = active === 'total' ? totalStr : amountStr;
-        const setBuf = active === 'total' ? setTotalStr : setAmountStr;
-        if (val === 'AC') { setBuf('0'); return; }
-        if (val === 'back') { setBuf(buf.length > 1 ? buf.slice(0, -1) : '0'); return; }
-        if (val === '=') { setBuf(String(evalAmt(buf))); return; }
         if (val === 'MAIN') { if (active === 'total') activate('amt'); else handleSubmit(); return; }
-        if (OPS.includes(val)) {
-            if (buf === '0') return;
-            setBuf(OPS.includes(buf.slice(-1)) ? buf.slice(0, -1) + val : buf + val);
-            return;
-        }
-        if (val === '.') { if ((buf.split(/[+\-*/]/).pop() || '').includes('.')) return; setBuf(buf + '.'); return; }
-        if (val === '00') { setBuf(buf === '0' ? '0' : buf + '00'); return; }
-        setBuf(buf === '0' ? val : buf + val);
+        const setBuf = active === 'total' ? setTotalStr : setAmountStr;
+        setBuf(nextCalcBuffer(active === 'total' ? totalStr : amountStr, val));
     };
 
     // 各行 → 交易。畫面上的「我負擔／誰給誰」與存檔共用這一份，看到的就是會存進去的
@@ -7653,14 +7669,7 @@ const ReceiptSplitPanel = ({ accounts, categories, renderTabs, onClose }) => {
                     <button type="button" onClick={() => activate('total')} disabled={active === 'total'}
                         className="h-11 shrink-0 rounded-lg bg-[#F9F9F9] text-gray-500 text-sm active:scale-95 transition disabled:opacity-30">改總額</button>
                 </div>
-                <div className="flex-1 grid grid-cols-4 gap-1.5 content-end">
-                    {[['AC','AC'],['⌫','back'],['00','00'],['÷','/'],['7','7'],['8','8'],['9','9'],['×','*'],['4','4'],['5','5'],['6','6'],['-','-'],['1','1'],['2','2'],['3','3'],['+','+'],['0','0'],['.','.'],['=','='],[active === 'total' ? '下一步' : '存檔','MAIN']].map(([disp, val]) => (
-                        <button key={val} type="button" onClick={() => press(val)}
-                            className={`rounded-lg font-light h-11 flex items-center justify-center muji-button numpad-key ${val === 'MAIN' ? 'bg-[#333] text-white text-sm shadow-md' : 'bg-[#F9F9F9] text-[#333] text-lg'}`}>
-                            {disp}
-                        </button>
-                    ))}
-                </div>
+                <CalcKeys onPress={press} mainLabel={active === 'total' ? '下一步' : '存檔'} />
             </div>
             </>
             )}
@@ -7669,178 +7678,149 @@ const ReceiptSplitPanel = ({ accounts, categories, renderTabs, onClose }) => {
 };
 
 // ==========================================
-// 三方代墊 Modal — 一次建立「我欠代墊人全額」＋「分攤對象欠我一半」兩筆關聯記錄
+// 三方代墊（v5.148 改版）— 某人先付、我和另一人分攤：一次建立「我欠代墊人全額」＋「分攤對象欠我他那份」兩筆關聯記錄。
+// 分攤對象預設為分帳對象清單第一位；代墊人不預設（只剩一個人選時才自動帶入），避免記錯人。
+// 畫面結果與存檔共用 buildTxs＋calcSplitReconciliation，看到的就是會存進去的。
 // onConfirm(tx1, tx2) 由父層 (MainLayout) 呼叫 handleSaveTriParty
 // ==========================================
 const TriPartyModal = ({ contacts, accounts, categories, showAlert, onConfirm, onClose }) => {
+    const { triggerHaptic } = React.useContext(DataContext);
     const list = contacts || [];
-    const [payerContact, setPayerContact] = useState(list[0] || '');            // 代墊人
-    const [splitContact, setSplitContact] = useState(list[1] || list[0] || ''); // 分攤對象
-    const [amount, setAmount] = useState('');
-    const [splitAmount, setSplitAmount] = useState('');       // 分攤對象該付金額，預設半數，可自訂（含全數）
-    const [splitAmountTouched, setSplitAmountTouched] = useState(false); // 使用者是否手動改過分攤金額（改過就不再被總金額變動蓋回預設半數）
-    const [selectedCategoryId, setSelectedCategoryId] = useState('');
+    const [payerContact, setPayerContact] = useState(list.length === 2 ? list[1] : ''); // 代墊人
+    const [splitContact, setSplitContact] = useState(list[0] || '');                    // 分攤對象
+    const [amountStr, setAmountStr] = useState('0');   // 總金額（算式字串）
+    const [splitStr, setSplitStr] = useState('0');     // 自訂時，分攤對象該付金額（算式字串）
+    const [splitMode, setSplitMode] = useState('half'); // 分攤對象付多少：'half' 對半 | 'full' 全付 | 'custom' 自訂
+    const [active, setActive] = useState('total');     // 鍵盤目前輸入：'total' | 'split'
+    const [cat, setCat] = useState({ id: '', sub: '' });
+    const [subOpen, setSubOpen] = useState(false);
+    const [date, setDate] = useState(getLocalDateString());
     const [note, setNote] = useState('');
+    const [numpadSide] = useState(() => { try { return localStorage.getItem('mm_numpad_side') === 'left' ? 'left' : 'right'; } catch { return 'right'; } });
 
     const expenseCats = (categories && categories.expense) || [];
-    // 三方代墊＝他墊（代墊人先付現金），使用者帳戶當下不動用，故不提供帳戶選擇；
-    // 比照現有「對方墊付」慣例存 accounts[0]，餘額待分帳結清（付款/收款）時才變動
-    const defaultAccountId = accounts[0] ? accounts[0].id : '';
+    const curCat = expenseCats.find(c => c.id === cat.id);
+    const amt = evalCalcAmount(amountStr);
+    const splitAmt = splitMode === 'full' ? amt : splitMode === 'half' ? Math.round(amt / 2) : evalCalcAmount(splitStr);
 
-    // 總金額變動時，若使用者尚未手動調整過分攤金額，自動同步成半數（沿用原本預設行為）
-    useEffect(() => {
-        if (splitAmountTouched) return;
-        const amt = Number(amount) || 0;
-        setSplitAmount(amt > 0 ? String(Math.round(amt / 2)) : '');
-    }, [amount, splitAmountTouched]);
-
-    const handleSubmit = () => {
-        const amt = Number(amount);
-        const splitAmt = Number(splitAmount);
-        // 防呆 1：代墊人與分攤對象不可相同
-        if (!payerContact || !splitContact || payerContact === splitContact) {
-            showAlert('提示', '代墊人與分攤對象不可相同');
-            return;
-        }
-        // 防呆 2：金額必須為正數
-        if (!amt || isNaN(amt) || amt <= 0) {
-            showAlert('提示', '請輸入有效金額');
-            return;
-        }
-        // 防呆 3：分攤對象金額須介於 0～總金額之間（0＝分攤對象不用付、總金額＝分攤對象全數負擔）
-        if (isNaN(splitAmt) || splitAmt < 0 || splitAmt > amt) {
-            showAlert('提示', '分攤對象金額需介於 0 到總金額之間');
-            return;
-        }
-        const groupId = 'grp_' + Date.now();
-        // tx1：我欠代墊人全額（#應付，payer:'other'，不扣款）
-        // splitMyShare:0 — 消費份額已由 tx2 代表，此筆純債務追蹤，不重複計入個人支出統計
-        const tx1 = {
-            id: generateId(), date: getLocalDateString(), type: 'expense',
-            amount: amt, accountId: defaultAccountId,
-            categoryId: selectedCategoryId || null,
-            note: note || `三方代墊－${payerContact}`,
-            tags: ['#應付'], payer: 'other', payerName: payerContact,
-            splitMyShare: 0,
-            groupId, createdAt: Date.now()
-        };
-        // tx2：分攤對象欠我 splitAmt（#分帳，payer:'me'，存全額，splitMyShare = amt - splitAmt，
-        // 跟一般 #分帳 交易（TransactionModal）建立當下的存檔慣例一致，卡片才會正確顯示「份額+灰字全額」）
-        const tx2 = {
-            id: generateId(), date: getLocalDateString(), type: 'expense',
-            amount: amt, accountId: defaultAccountId,
-            categoryId: selectedCategoryId || null,
-            note: note || `三方代墊－${payerContact}`,
-            tags: ['#分帳'], payer: 'me', payerName: splitContact,
-            splitMyShare: Math.round(amt - splitAmt),
-            groupId, createdAt: Date.now()
-        };
-        onConfirm(tx1, tx2);
+    // 同一人不能身兼兩角：點到對方已佔用的人就互換
+    const choosePayer = (c) => { if (c === splitContact) setSplitContact(payerContact || list.find(x => x !== c) || ''); setPayerContact(c); };
+    const chooseSplit = (c) => { if (c === payerContact) setPayerContact(splitContact); setSplitContact(c); };
+    const chooseMode = (m) => {
+        if (m === 'custom' && splitMode !== 'custom') setSplitStr('0');
+        setSplitMode(m); setActive(m === 'custom' ? 'split' : 'total');
+    };
+    const chooseCat = (c) => {
+        if (cat.id === c.id && !(c.subCategories || []).length) { setCat({ id: '', sub: '' }); return; }   // 分類為選填，再點一次取消
+        if (cat.id !== c.id) setCat({ id: c.id, sub: '' });
+        setSubOpen((c.subCategories || []).length > 0);
     };
 
+    const buildTxs = () => {
+        // 三方代墊＝代墊人先付現金，使用者帳戶當下不動用，故不提供帳戶選擇；
+        // 比照「對方墊付」慣例存 accounts[0]，餘額待分帳結清（付款/收款）時才變動
+        const base = {
+            date: date || getLocalDateString(), type: 'expense', amount: amt,
+            accountId: accounts[0] ? accounts[0].id : '',
+            categoryId: cat.id || null, subCategoryId: cat.sub || null,
+            note: note.trim() || `三方代墊－${payerContact}`,
+            groupId: 'grp_' + Date.now(), createdAt: Date.now()
+        };
+        return [
+            // tx1：我欠代墊人全額（#應付，不扣款）；消費份額由 tx2 代表，splitMyShare 固定 0，不重複計入支出統計
+            { ...base, id: generateId(), tags: ['#應付'], payer: 'other', payerName: payerContact, splitMyShare: 0 },
+            // tx2：分攤對象欠我 splitAmt（#分帳，存全額，splitMyShare = 我的份額）
+            { ...base, id: generateId(), tags: ['#分帳'], payer: 'me', payerName: splitContact, splitMyShare: Math.round((amt - splitAmt) * 100) / 100 }
+        ];
+    };
+    const valid = amt > 0 && splitAmt >= 0 && splitAmt <= amt;
+    let result = null;
+    if (valid && payerContact && splitContact) {
+        const txs = buildTxs();
+        const { totalPayable, totalReceivable } = calcSplitReconciliation(txs);
+        result = `我要還${payerContact} $${formatMoney(totalPayable)}，${splitContact}要給我 $${formatMoney(totalReceivable)}，我負擔 $${formatMoney(txs[1].splitMyShare)}`;
+    }
+
+    const handleSubmit = () => {
+        if (list.length < 2) { showAlert('提示', '分帳對象不足 2 人，請先到「設定 → 分帳對象」新增'); return; }
+        if (!payerContact) { showAlert('提示', '請選擇誰先付錢'); return; }
+        if (!(amt > 0)) { showAlert('提示', '請輸入有效金額'); return; }
+        if (!valid) { showAlert('提示', `${splitContact}付的金額需介於 0 到總金額之間`); return; }
+        const [tx1, tx2] = buildTxs();
+        onConfirm(tx1, tx2);
+    };
+    const press = (val) => {
+        if (typeof triggerHaptic === 'function') { try { triggerHaptic(); } catch (e) {} }
+        if (val === 'MAIN') { handleSubmit(); return; }
+        if (active === 'split') setSplitStr(prev => nextCalcBuffer(prev, val)); else setAmountStr(prev => nextCalcBuffer(prev, val));
+    };
+
+    const chip = (on) => `shrink-0 px-3 py-1.5 rounded-full text-sm border transition active:scale-95 whitespace-nowrap ${on ? 'bg-[#333] text-white border-[#333]' : 'bg-white text-gray-500 border-gray-200'}`;
+    const fieldCls = (on) => `flex-1 min-w-0 flex items-center gap-2 px-3 py-1 rounded border text-left transition ${on ? 'border-[#333] bg-gray-50' : 'border-gray-200 bg-white'}`;
+    const inputCls = 'min-w-0 px-3 py-1.5 border border-gray-200 rounded text-sm text-[#333] focus:outline-none focus:border-[#333] bg-white';
+    const personRow = (label, value, onPick) => (
+        <div className="flex items-center gap-2" role="group" aria-label={label}>
+            <span className="w-12 shrink-0 text-xs text-gray-500">{label}</span>
+            <div className="flex-1 min-w-0 flex gap-1.5 overflow-x-auto no-scrollbar">
+                {list.map(c => <button key={c} type="button" onClick={() => onPick(c)} aria-pressed={value === c} className={chip(value === c)}>{c}</button>)}
+            </div>
+        </div>
+    );
+
     return (
-        <div className="fixed inset-0 z-[200] bg-black/40 flex items-end justify-center animate-fade-in" onClick={onClose}>
-            <div className="w-full max-w-md bg-white flex flex-col animate-slide-up modal-curve-top overflow-hidden" style={{maxHeight: '90vh'}} onClick={(e) => e.stopPropagation()}>
-                {/* 頁首 */}
-                <div className="flex justify-between items-center px-6 pt-6 pb-3 bg-[#F5F5F3]">
-                    <button onClick={onClose} className="p-2 -ml-2 text-gray-400"><Icon name="close" /></button>
+        <div className="fixed inset-0 z-[200] bg-black/40 flex items-end justify-center animate-fade-in">
+            <div className="w-full max-w-md bg-white flex flex-col animate-slide-up modal-curve-top overflow-hidden" style={{ maxHeight: '94vh' }}>
+                <div className="shrink-0 px-3 pt-4 pb-1 flex items-center justify-between">
+                    <button type="button" onClick={onClose} aria-label="關閉" className="px-2 py-1.5 text-gray-400"><Icon name="close" /></button>
                     <span className="text-base font-medium text-[#333]">三方代墊</span>
-                    <div className="w-8" />
+                    <div className="w-10" />
                 </div>
 
-                <div className="flex-1 overflow-y-auto no-scrollbar px-6 py-4 space-y-4">
-                    {list.length < 2 && (
-                        <div className="muji-card p-3 text-xs text-orange-500 bg-orange-50 border-orange-100">
-                            分帳對象不足 2 人，請先到分帳頁「管理」新增聯絡人。
-                        </div>
-                    )}
-
-                    {/* 代墊人 */}
-                    <div>
-                        <label className="text-xs text-gray-400 mb-1.5 block">代墊人（先付錢的人）</label>
-                        <div className="flex flex-wrap gap-2">
-                            {list.map(c => (
-                                <button key={c} onClick={() => setPayerContact(c)}
-                                    className={`px-3 py-1.5 rounded-full text-sm border transition ${payerContact === c ? 'bg-[#333] text-white border-[#333]' : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50'}`}>
-                                    {c}
-                                </button>
-                            ))}
-                        </div>
-                    </div>
-
-                    {/* 分攤對象 */}
-                    <div>
-                        <label className="text-xs text-gray-400 mb-1.5 block">分攤對象（和我對半分的人）</label>
-                        <div className="flex flex-wrap gap-2">
-                            {list.map(c => (
-                                <button key={c} onClick={() => setSplitContact(c)}
-                                    className={`px-3 py-1.5 rounded-full text-sm border transition ${splitContact === c ? 'bg-[#333] text-white border-[#333]' : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50'}`}>
-                                    {c}
-                                </button>
-                            ))}
-                        </div>
-                        {payerContact && splitContact && payerContact === splitContact && (
-                            <p className="text-[11px] text-red-500 mt-1.5">代墊人與分攤對象不可相同</p>
-                        )}
-                    </div>
-
-                    {/* 金額 */}
-                    <div>
-                        <label className="text-xs text-gray-400 mb-1.5 block">金額</label>
-                        <CurrencyInput value={amount} onChange={setAmount}
-                            placeholder="0"
-                            className="w-full px-3 py-2.5 border border-gray-200 rounded text-right text-lg font-medium text-[#333] focus:outline-none focus:border-[#333]" />
-                    </div>
-
-                    {/* 分攤對象該付金額：預設半數，可自訂（含全數，即分攤對象全部負擔、與我無關） */}
-                    <div>
-                        <label className="text-xs text-gray-400 mb-1.5 block">
-                            分攤對象該付金額
-                            {splitContact && <span className="text-gray-300">（{splitContact}）</span>}
-                        </label>
-                        <CurrencyInput value={splitAmount}
-                            onChange={v => { setSplitAmountTouched(true); setSplitAmount(v); }}
-                            placeholder="0"
-                            className="w-full px-3 py-2.5 border border-gray-200 rounded text-right text-lg font-medium text-[#333] focus:outline-none focus:border-[#333]" />
-                        <div className="flex gap-2 mt-1.5">
-                            <button type="button" onClick={() => { setSplitAmountTouched(true); setSplitAmount(amount ? String(Math.round(Number(amount) / 2)) : ''); }}
-                                className="text-[11px] px-2.5 py-1 rounded-full border border-gray-200 text-gray-500 hover:bg-gray-50 transition">對半分攤</button>
-                            <button type="button" onClick={() => { setSplitAmountTouched(true); setSplitAmount(amount || ''); }}
-                                className="text-[11px] px-2.5 py-1 rounded-full border border-gray-200 text-gray-500 hover:bg-gray-50 transition">全額負擔</button>
-                        </div>
-                    </div>
-
-                    {/* 代墊說明：他墊不扣款，餘額待結清時才變動 */}
-                    <div className="muji-card p-3 text-xs text-gray-500 bg-gray-50 border-gray-100 leading-relaxed">
-                        代墊人先付現金，你的帳戶當下不扣款。餘額待「分帳」頁結清時才變動：向代墊人<span className="text-[#333] font-medium">付款（全額 ${amount || 0}）</span>、向分攤對象<span className="text-[#333] font-medium">收款（${splitAmount || 0}）</span>{amount && splitAmount && Number(splitAmount) < Number(amount) && <span className="text-[#333] font-medium">，我自己負擔 ${Math.round(Number(amount) - Number(splitAmount))}</span>}。
-                    </div>
-
-                    {/* 分類（選填） */}
-                    <div>
-                        <label className="text-xs text-gray-400 mb-1.5 block">分類（選填）</label>
-                        <div className="flex flex-wrap gap-2">
-                            {expenseCats.map(c => (
-                                <button key={c.id} onClick={() => setSelectedCategoryId(selectedCategoryId === c.id ? '' : c.id)}
-                                    className={`flex items-center gap-1 px-3 py-1.5 rounded-full text-sm border transition ${selectedCategoryId === c.id ? 'bg-[#333] text-white border-[#333]' : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50'}`}>
-                                    <Icon name={c.iconKey || 'more'} size={14} /> {c.name}
-                                </button>
-                            ))}
-                        </div>
-                    </div>
-
-                    {/* 備註（選填） */}
-                    <div>
-                        <label className="text-xs text-gray-400 mb-1.5 block">備註（選填）</label>
-                        <input type="text" value={note} onChange={(e) => setNote(e.target.value)}
-                            placeholder="例如：媽媽買鞋－Nike"
-                            className="w-full px-3 py-2.5 border border-gray-200 rounded text-sm text-[#333] focus:outline-none focus:border-[#333]" />
+                <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar px-4 pb-1.5 space-y-1.5">
+                    {list.length < 2 && <p className="text-xs text-orange-500">分帳對象不足 2 人，請先到「設定 → 分帳對象」新增</p>}
+                    {personRow('誰先付', payerContact, choosePayer)}
+                    {personRow('誰分攤', splitContact, chooseSplit)}
+                    <div className="flex gap-2">
+                        <input type="date" value={date} onChange={(e) => setDate(e.target.value)} aria-label="日期" className={`w-[45%] ${inputCls}`} />
+                        <input type="text" value={note} onChange={(e) => setNote(e.target.value)} placeholder="備註" aria-label="備註" className={`flex-1 ${inputCls}`} />
                     </div>
                 </div>
 
-                {/* 底部按鈕 */}
-                <div className="px-6 py-4 bg-white border-t border-gray-100 flex gap-3">
-                    <Btn variant="ghost" onClick={onClose} className="flex-1">取消</Btn>
-                    <Btn variant="primary" onClick={handleSubmit} className="flex-1">建立兩筆記錄</Btn>
+                <div className="shrink-0 px-3 pt-1.5 pb-1 space-y-1.5 border-t border-gray-200">
+                    <div className="flex gap-1.5 overflow-x-auto no-scrollbar">
+                        {subOpen && curCat ? (
+                            <>
+                                <button type="button" onClick={() => setSubOpen(false)} className={chip(false)}>‹ {curCat.name}</button>
+                                <button type="button" onClick={() => { setCat({ id: cat.id, sub: '' }); setSubOpen(false); }} className={chip(!cat.sub)}>不分子類</button>
+                                {curCat.subCategories.map(s => <button key={s.id} type="button" onClick={() => { setCat({ id: cat.id, sub: s.id }); setSubOpen(false); }} className={chip(cat.sub === s.id)}>{s.name}</button>)}
+                            </>
+                        ) : expenseCats.map(c => {
+                            const sub = cat.id === c.id && (c.subCategories || []).find(s => s.id === cat.sub);
+                            return <button key={c.id} type="button" onClick={() => chooseCat(c)} className={chip(cat.id === c.id)}>{c.name}{sub ? '・' + sub.name : ''}</button>;
+                        })}
+                    </div>
+                    <div className="flex gap-1.5">
+                        <button type="button" onClick={() => setActive('total')} aria-label="總金額" className={fieldCls(active === 'total')}>
+                            <span className="shrink-0 text-xs text-gray-500">總金額</span>
+                            <span className="flex-1 min-w-0 text-right text-xl font-bold text-[#333] truncate">{formatCalcExpr(amountStr)}</span>
+                        </button>
+                        <button type="button" onClick={() => chooseMode('custom')} aria-label="分攤金額" className={fieldCls(active === 'split')}>
+                            <span className="shrink-0 max-w-[50%] text-xs text-gray-500 truncate">{splitContact || '對方'}付</span>
+                            <span className={`flex-1 min-w-0 text-right text-xl font-bold truncate ${splitAmt > amt ? 'text-red-500' : 'text-[#333]'}`}>{splitMode === 'custom' ? formatCalcExpr(splitStr) : formatMoney(splitAmt)}</span>
+                        </button>
+                    </div>
+                    <div className="px-1 min-h-[20px] text-sm text-[#333]" aria-live="polite">{result || (splitAmt > amt ? <span className="text-red-500">超過總金額</span> : !payerContact ? <span className="text-gray-500">請選誰先付</span> : '')}</div>
+                </div>
+
+                {/* 「對方付多少」緊鄰數字鍵，左右位置與其他鍵盤共用 mm_numpad_side */}
+                <div className={`shrink-0 bg-white flex gap-1.5 p-2 pb-5 ${numpadSide === 'left' ? 'flex-row-reverse' : ''}`}>
+                    <div className="w-[24%] flex flex-col gap-1.5">
+                        {[['half', '對半'], ['full', `${splitContact || '對方'}全付`], ['custom', '自訂']].map(([m, label]) => (
+                            <button key={m} type="button" onClick={() => chooseMode(m)} aria-pressed={splitMode === m}
+                                className={`flex-1 px-1 rounded-lg text-sm font-medium border border-[#333] transition active:scale-95 ${splitMode === m ? 'bg-[#333] text-white' : 'bg-white text-[#333]'}`}>{label}</button>
+                        ))}
+                    </div>
+                    <CalcKeys onPress={press} mainLabel="存檔" />
                 </div>
             </div>
         </div>
