@@ -203,7 +203,7 @@
         const { useState, useMemo, useEffect, useRef, useCallback } = React;
 
         // --- 應用程式版本號（每次功能變動時同步更新此處與 sw.js 的 CACHE_NAME）---
-        const APP_VERSION = 'v5.146'; // 與 sw.js 的 CACHE_NAME 同步，verify_build.js 會檢查
+        const APP_VERSION = 'v5.147'; // 與 sw.js 的 CACHE_NAME 同步，verify_build.js 會檢查
 
         // --- 安全數學表達式計算（取代 new Function eval，避免安全漏洞）---
         const safeMathEval = (expr) => {
@@ -6075,6 +6075,8 @@ const SplitContactManager = ({ onBack }) => {
             // 切換類型時重置
             useEffect(() => {
                 setMenuPage(0);
+                // 分帳只適用支出：新增時切到收入／轉帳就歸回個人，避免多人分帳擋住存檔、或把分帳份額寫進收入（v5.147）
+                if (!initialData && type !== 'expense') setSplitMode('none');
                 if (type !== 'transfer' && !selectedCatId && !initialData) {
                     const pool = type === 'expense' ? categories.expense : categories.income;
                     if (pool.length > 0) setSelectedCatId(pool[0].id);
@@ -6539,6 +6541,9 @@ const SplitContactManager = ({ onBack }) => {
                 return <ReceiptSplitPanel accounts={accounts} categories={categories} renderTabs={renderTypeTabs} onClose={onClose} />;
             }
 
+            // 支出選完分類直接選帳戶（v5.147）：分帳預設「個人支出」，要分帳時在金額頁點數字鍵旁的「分帳」再開扇形；收入維持 Step 2 選存入帳戶
+            const stepAfterCategory = type === 'expense' ? 3 : 2;
+
             // Step 1: 選擇分類 (或轉出帳戶)
             if (step === 1) { 
                 let items = [];
@@ -6563,7 +6568,7 @@ const SplitContactManager = ({ onBack }) => {
                         setSelectedCatId(id); 
                         const cat = activeCategories.find(c => c.id === id);
                         if (cat && cat.subCategories && cat.subCategories.length > 0) { setStep(1.5); } 
-                        else { setSelectedSubCatId(null); setStep(2); } 
+                        else { setSelectedSubCatId(null); setStep(stepAfterCategory); } 
                     };
                 }
                 return renderFanMenu(items, onSelect, title, null);
@@ -6573,7 +6578,7 @@ const SplitContactManager = ({ onBack }) => {
             if (step === 1.5 && type !== 'transfer') {
                 const currentCat = (type === 'expense' ? categories.expense : categories.income).find(c => c.id === selectedCatId) || {};
                 const items = (currentCat.subCategories || []).map(sub => ({ id: sub.id, label: sub.name, icon: <span className="text-sm font-bold text-gray-500">{sub.name[0]}</span> }));
-                const onSelect = (id) => { setSelectedSubCatId(id); setStep(2); };
+                const onSelect = (id) => { setSelectedSubCatId(id); setStep(stepAfterCategory); };
                 return renderFanMenu(items, onSelect, `${currentCat.name} - 細項`, () => setStep(1));
             }
 
@@ -6597,7 +6602,7 @@ const SplitContactManager = ({ onBack }) => {
                     };
                     return renderFanMenu(items, onSelect, title, onBack);
                 } else {
-                    // 支出流程：選擇付款人
+                    // 支出流程：選擇付款人（v5.147 起只從金額頁進入，帳戶已選好，選完或返回都回金額頁）
                     const items = [
                         { id: 'other', label: '對方墊付', icon: <Icon name="userCheck" size={24} className="text-[#333]"/> },
                         { id: 'none', label: '個人支出', icon: <Icon name="users" size={24} className="text-gray-400"/> },
@@ -6607,13 +6612,9 @@ const SplitContactManager = ({ onBack }) => {
                     ].filter(o => !(initialData?.groupId && o.id === 'multi')); // 三方代墊交易編輯時不提供多人分帳選項
                     const onSelect = (id) => {
                         setSplitMode(id);
-                        if (id === 'other') setStep(4);
-                        else setStep(3);
+                        setStep(4);
                     };
-                    const onBack = () => {
-                        const cat = categories.expense.find(c => c.id === selectedCatId);
-                        setStep(cat && cat.subCategories && cat.subCategories.length > 0 ? 1.5 : 1);
-                    };
+                    const onBack = () => setStep(4);
                     return renderFanMenu(items, onSelect, "付款人 / 分帳", onBack);
                 }
             }
@@ -6624,7 +6625,10 @@ const SplitContactManager = ({ onBack }) => {
                 // ★ 修改 6：改用 sortedAccounts
                 const items = sortedAccounts.map(acc => ({ id: acc.id, label: acc.name, icon: <Icon name={acc.type === 'cash' ? 'banknote' : acc.type === 'liability' ? 'creditCard' : 'wallet'} size={24} className="text-gray-600"/> }));
                 const onSelect = (id) => { setSelectedAcc(id); setStep(4); };
-                const onBack = () => setStep(2); 
+                const onBack = () => {
+                    const cat = categories.expense.find(c => c.id === selectedCatId);
+                    setStep(cat && cat.subCategories && cat.subCategories.length > 0 ? 1.5 : 1);
+                };
                 return renderFanMenu(items, onSelect, title, onBack);
             }
 
@@ -6639,7 +6643,6 @@ const SplitContactManager = ({ onBack }) => {
             const handleBackFromAmount = () => {
                 if (type === 'transfer') setStep(2);
                 else if (type === 'income') setStep(2);
-                else if (splitMode === 'other') setStep(2);
                 else setStep(3);
             };
 
