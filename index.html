@@ -203,7 +203,7 @@
         const { useState, useMemo, useEffect, useRef, useCallback } = React;
 
         // --- 應用程式版本號（每次功能變動時同步更新此處與 sw.js 的 CACHE_NAME）---
-        const APP_VERSION = 'v5.145'; // 與 sw.js 的 CACHE_NAME 同步，verify_build.js 會檢查
+        const APP_VERSION = 'v5.146'; // 與 sw.js 的 CACHE_NAME 同步，verify_build.js 會檢查
 
         // --- 安全數學表達式計算（取代 new Function eval，避免安全漏洞）---
         const safeMathEval = (expr) => {
@@ -6069,6 +6069,9 @@ const SplitContactManager = ({ onBack }) => {
                 };
             }, [categories, transactions]);
 
+            // 換步驟時選單回到第 1 頁（v5.146）：各步驟共用 menuPage，沒歸零的話在第 2 頁選完分類，
+            // 帳戶選單也會從第 2 頁開始，排在最前面的常用帳戶反而看不到
+            useEffect(() => { setMenuPage(0); }, [step]);
             // 切換類型時重置
             useEffect(() => {
                 setMenuPage(0);
