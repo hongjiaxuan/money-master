@@ -203,7 +203,7 @@
         const { useState, useMemo, useEffect, useRef, useCallback } = React;
 
         // --- 應用程式版本號（每次功能變動時同步更新此處與 sw.js 的 CACHE_NAME）---
-        const APP_VERSION = 'v5.141'; // 與 sw.js 的 CACHE_NAME 同步，verify_build.js 會檢查
+        const APP_VERSION = 'v5.142'; // 與 sw.js 的 CACHE_NAME 同步，verify_build.js 會檢查
 
         // --- 安全數學表達式計算（取代 new Function eval，避免安全漏洞）---
         const safeMathEval = (expr) => {
@@ -2459,29 +2459,22 @@ const DataProvider = ({ children }) => {
     };
     //  帳戶排序
     const handleReorderAccounts = (newAccounts) => { setAccounts(newAccounts); };
-    //  合併並刪除分類
-    const handleMergeAndDeleteCategory = (deleteId, targetId) => {
-        // 1. 更新交易
-        const newTransactions = transactions.map(t => t.categoryId === deleteId ? { ...t, categoryId: targetId } : t);
-        setTransactions(newTransactions);
-        
-        // 2. 更新週期設定
-        const newRecurring = recurringItems.map(r => r.categoryId === deleteId ? { ...r, categoryId: targetId } : r);
-        setRecurringItems(newRecurring);
-
-        // 3. 更新模板
-        const newTemplates = quickTemplates.map(t => t.categoryId === deleteId ? { ...t, categoryId: targetId } : t);
-        setQuickTemplates(newTemplates);
-
-        // 4. 執行刪除 (需判斷是 expense 還是 income)
-        const isExpense = categories.expense.some(c => c.id === deleteId);
-        const listName = isExpense ? 'expense' : 'income';
-        const newCategories = {
-            ...categories,
-            [listName]: categories[listName].filter(c => c.id !== deleteId)
-        };
-        setCategories(newCategories);
-        showAlert('完成', '分類已刪除，交易資料已移轉。');
+    //  移轉並刪除分類／子分類（v5.142）
+    // from、to：{ catId, subId }。from.subId 有值＝只刪該子分類；否則刪整個主分類。to.subId 為 null＝只歸在主分類
+    const handleMergeAndDeleteCategory = (from, to) => {
+        const isUsed = (x) => x.categoryId === from.catId && (!from.subId || x.subCategoryId === from.subId);
+        const move = (x) => isUsed(x) ? { ...x, categoryId: to.catId, subCategoryId: to.subId || null } : x;
+        // 明細、週期設定、快速記帳範本一起更新
+        setTransactions(prev => prev.map(move));
+        setRecurringItems(prev => prev.map(move));
+        setQuickTemplates(prev => prev.map(move));
+        // 刪除復原用的是整份交易快照，留著會把剛移轉的分類蓋回去
+        setLastDeletedTx(null);
+        const removeFrom = (list) => from.subId
+            ? list.map(c => c.id === from.catId ? { ...c, subCategories: (c.subCategories || []).filter(s => s.id !== from.subId) } : c)
+            : list.filter(c => c.id !== from.catId);
+        setCategories(prev => ({ ...prev, expense: removeFrom(prev.expense), income: removeFrom(prev.income) }));
+        showAlert('完成', `${from.subId ? '子分類' : '分類'}已刪除，相關資料已移轉。`);
     };
     //  資料匯入匯出
 // 1. 修正：匯出資料 (加入偏好設定)
@@ -10589,6 +10582,8 @@ const CategoryManager = ({ onBack }) => {
     const { 
         categories, 
         transactions, 
+        recurringItems,
+        quickTemplates,
         setCategories: onUpdate, 
         showConfirm: onConfirm,
         handleMergeAndDeleteCategory: onMergeAndDelete 
@@ -10602,6 +10597,7 @@ const CategoryManager = ({ onBack }) => {
     // 刪除保護 UI
     const [deleteMode, setDeleteMode] = useState(null);
     const [transferTargetId, setTransferTargetId] = useState('');
+    const [transferSubId, setTransferSubId] = useState(''); // 空字串＝只歸在主分類
 
     // 表單
     const [formName, setFormName] = useState('');
@@ -10694,13 +10690,21 @@ const CategoryManager = ({ onBack }) => {
         setIsEditing(false);
     };
 
+    // 統計分類（或其子分類）被哪些資料使用
+    const getUsage = (catId, subId) => {
+        const count = (list) => (list || []).filter(x => x.categoryId === catId && (!subId || x.subCategoryId === subId)).length;
+        const usage = { tx: count(transactions), recurring: count(recurringItems), template: count(quickTemplates) };
+        return { ...usage, total: usage.tx + usage.recurring + usage.template };
+    };
+
     const handleDeleteClick = () => {
         if (!editTarget) return;
-        const usageCount = transactions.filter(t => t.categoryId === editTarget.id).length;
-        if (usageCount > 0) {
-            setDeleteMode({ targetCat: editTarget, count: usageCount });
+        const usage = getUsage(editTarget.id);
+        if (usage.total > 0) {
             const otherCats = currentList.filter(c => c.id !== editTarget.id);
-            if (otherCats.length > 0) setTransferTargetId(otherCats[0].id);
+            setDeleteMode({ targetCat: editTarget, sub: null, usage });
+            setTransferTargetId(otherCats.length > 0 ? otherCats[0].id : '');
+            setTransferSubId('');
         } else {
             onConfirm('刪除分類', `確定刪除分類: ${editTarget.name}?`, () => {
                 onUpdate(prev => ({ ...prev, [tab]: prev[tab].filter(c => c.id !== editTarget.id) }));
@@ -10711,35 +10715,68 @@ const CategoryManager = ({ onBack }) => {
 
     const confirmMergeDelete = () => {
         if (!transferTargetId) return;
-        onMergeAndDelete(deleteMode.targetCat.id, transferTargetId);
-        setIsEditing(false);
+        const { targetCat, sub } = deleteMode;
+        onMergeAndDelete({ catId: targetCat.id, subId: sub ? sub.id : null }, { catId: transferTargetId, subId: transferSubId || null });
+        // 刪子分類：留在編輯畫面，並同步畫面上的子分類清單（否則按儲存會把它寫回去）
+        if (sub) setEditTarget(prev => ({ ...prev, subCategories: (prev.subCategories || []).filter(s => s.id !== sub.id) }));
+        else setIsEditing(false);
         setDeleteMode(null);
     };
 
     const handleAddSubCat = () => { if(!subCatName || !editTarget) return; const newSub = { id: Date.now().toString(), name: subCatName }; const updatedCat = { ...editTarget, subCategories: [...(editTarget.subCategories || []), newSub] }; setEditTarget(updatedCat); setSubCatName(''); const newList = currentList.map(c => c.id === updatedCat.id ? updatedCat : c); onUpdate({ ...categories, [tab]: newList }); };
-    const handleDeleteSubCat = (subId) => { onConfirm('刪除細項', '確定刪除此細項？', () => { const updatedCat = { ...editTarget, subCategories: editTarget.subCategories.filter(s => s.id !== subId) }; setEditTarget(updatedCat); const newList = currentList.map(c => c.id === updatedCat.id ? updatedCat : c); onUpdate({ ...categories, [tab]: newList }); }); };
+    const handleDeleteSubCat = (subId) => {
+        const usage = getUsage(editTarget.id, subId);
+        if (usage.total > 0) {
+            setDeleteMode({ targetCat: editTarget, sub: editTarget.subCategories.find(s => s.id === subId), usage });
+            setTransferTargetId(editTarget.id); // 預設留在原主分類
+            setTransferSubId('');
+            return;
+        }
+        onConfirm('刪除細項', '確定刪除此細項？', () => { const updatedCat = { ...editTarget, subCategories: editTarget.subCategories.filter(s => s.id !== subId) }; setEditTarget(updatedCat); const newList = currentList.map(c => c.id === updatedCat.id ? updatedCat : c); onUpdate({ ...categories, [tab]: newList }); });
+    };
 
     if (isEditing) {
+        // 可接收的分類：刪主分類時排除自己；刪子分類時可留在同一主分類，但排除被刪的那個子分類
+        const transferCats = deleteMode ? currentList.filter(c => deleteMode.sub || c.id !== deleteMode.targetCat.id) : [];
+        const transferSubs = deleteMode
+            ? ((transferCats.find(c => c.id === transferTargetId) || {}).subCategories || []).filter(s => !deleteMode.sub || s.id !== deleteMode.sub.id)
+            : [];
         return (
             <div className="fixed inset-0 bg-white flex flex-col p-6 animate-slide-up z-[250]">
                 <div className="flex items-center mb-6">
-                    <button onClick={() => setIsEditing(false)} className="mr-4 text-gray-400 p-2 -ml-2"><Icon name="close" /></button>
+                    <button onClick={() => { setIsEditing(false); setDeleteMode(null); }} className="mr-4 text-gray-400 p-2 -ml-2"><Icon name="close" /></button>
                     <h2 className="text-lg font-medium text-[#333]">{editTarget ? '編輯分類' : '新增分類'}</h2>
                 </div>
                 {deleteMode ? (
                     <div className="flex-1 flex flex-col justify-center items-center p-4">
                         <div className="w-16 h-16 bg-red-50 rounded-full flex items-center justify-center text-red-500 mb-4"><Icon name="trash" size={32}/></div>
                         <h3 className="text-lg font-bold text-[#333] mb-2">無法直接刪除</h3>
-                        <p className="text-sm text-gray-500 text-center mb-6">此分類包含 <strong>{deleteMode.count}</strong> 筆交易紀錄。<br/>請選擇一個分類來接收這些紀錄：</p>
-                        <div className="w-full bg-gray-50 p-3 rounded border border-gray-200 mb-6">
-                            <label className="text-xs text-gray-400 block mb-2 uppercase">移轉至</label>
-                            <select className="w-full bg-transparent outline-none text-[#333]" value={transferTargetId} onChange={e => setTransferTargetId(e.target.value)}>
-                                {currentList.filter(c => c.id !== deleteMode.targetCat.id).map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                        <p className="text-sm text-gray-500 text-center mb-6">
+                            「{deleteMode.targetCat.name}{deleteMode.sub ? `・${deleteMode.sub.name}` : ''}」使用中：<br/>
+                            <strong>{[
+                                deleteMode.usage.tx > 0 && `${deleteMode.usage.tx} 筆明細`,
+                                deleteMode.usage.recurring > 0 && `${deleteMode.usage.recurring} 筆週期帳單`,
+                                deleteMode.usage.template > 0 && `${deleteMode.usage.template} 個快速記帳範本`
+                            ].filter(Boolean).join('、')}</strong><br/>
+                            請選擇要移轉到哪裡：
+                        </p>
+                        <div className="w-full bg-gray-50 p-3 rounded border border-gray-200 mb-3">
+                            <label className="text-xs text-gray-400 block mb-2 uppercase">移轉至分類</label>
+                            <select className="w-full bg-transparent outline-none text-[#333]" value={transferTargetId} onChange={e => { setTransferTargetId(e.target.value); setTransferSubId(''); }}>
+                                {transferCats.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
                             </select>
                         </div>
+                        <div className="w-full bg-gray-50 p-3 rounded border border-gray-200 mb-3">
+                            <label className="text-xs text-gray-400 block mb-2 uppercase">子分類</label>
+                            <select className="w-full bg-transparent outline-none text-[#333]" value={transferSubId} onChange={e => setTransferSubId(e.target.value)}>
+                                <option value="">不指定（只歸在主分類）</option>
+                                {transferSubs.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+                            </select>
+                        </div>
+                        <p className="text-xs text-gray-500 text-center mb-6">移轉後無法復原。{transferTargetId !== deleteMode.targetCat.id && '過去月份的分類統計與預算使用額會跟著改變，總額不變。'}</p>
                         <div className="flex gap-3 w-full">
                             <button onClick={() => setDeleteMode(null)} className="flex-1 py-3 text-gray-500 bg-gray-100 rounded">取消</button>
-                            <button onClick={confirmMergeDelete} className="flex-1 py-3 bg-[#333] text-white rounded shadow">移轉並刪除</button>
+                            <button onClick={confirmMergeDelete} disabled={!transferTargetId} className="flex-1 py-3 bg-[#333] text-white rounded shadow disabled:opacity-40">移轉並刪除</button>
                         </div>
                     </div>
                 ) : (

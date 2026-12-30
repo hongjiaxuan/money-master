@@ -1,6 +1,7 @@
 # MoneyMaster 記帳 APP — 專案說明
 
-## 目前狀態（115/12/28 更新）
+## 目前狀態（115/12/30 更新）
+**待試用**：v5.142 刪除分類／子分類可整批移轉（在開發分支，尚未合併 main、未部署）；使用者確認後才部署
 **做到哪**：v5.141 已上線，使用者確認手機版本、資料與雲端備份正常。舊 repo 已改名 `money-master-archive` 並轉私有，本 repo 沒有舊歷史，網址不變
 **下一步**：使用者在電腦重新 clone 並啟用個資檢查；第一次執行 `deploy.bat` 時核對畫面（v5.141 改過，尚未在 Windows 實測）
 **等待**：使用者自行刪除 Apps Script 的 `discoverCardRewards` 觸發條件；`deploy.bat` 成功部署一次後，再決定是否刪除封存 repo
@@ -74,7 +75,7 @@ const { useState, useMemo, useEffect, useRef, useCallback } = React;
   TransactionModal   記帳 Modal（複雜多步驟元件，勿拆分）
   QuickAddSheet      快速記帳扇形選單
   AccountModal       帳戶新增/編輯（含貸款類型表單）
-  CategoryManager    分類管理（含子分類、圖示、顏色、預算）
+  CategoryManager    分類管理（含子分類、圖示、顏色、預算；刪除使用中的分類／子分類走 handleMergeAndDeleteCategory(from, to) 整批移轉，v5.142）
   ReportsView        財務報表（2 Tab：損益表/資產負債表，v5.98 起改名並合併，內部 state 值仍為 'monthly'/'health'；
                      損益表內含月/年切換，月模式=原收支報表月報+原財務中心損益表卡片合併，版面比照資產負債表的
                      hero+分層卡片視覺語言重新設計，另含現金流預測完整卡（當月才顯示）；資產負債表=時點快照，
