@@ -203,7 +203,7 @@
         const { useState, useMemo, useEffect, useRef, useCallback } = React;
 
         // --- 應用程式版本號（每次功能變動時同步更新此處與 sw.js 的 CACHE_NAME）---
-        const APP_VERSION = 'v5.144'; // 與 sw.js 的 CACHE_NAME 同步，verify_build.js 會檢查
+        const APP_VERSION = 'v5.145'; // 與 sw.js 的 CACHE_NAME 同步，verify_build.js 會檢查
 
         // --- 安全數學表達式計算（取代 new Function eval，避免安全漏洞）---
         const safeMathEval = (expr) => {
@@ -7345,33 +7345,30 @@ const QuickEntryModal = ({ template, onClose, onSave }) => {
 // 各筆合計必須等於收據總額才能存檔（使用者定案：不自動補差額，否則金額打錯不會發現）。
 // 不支援外幣、分期。存檔走 handleSaveReceiptSplit（一次寫入並只扣帳一次），不經 handleSaveTransaction。
 // ==========================================
-let receiptDraft = null;   // 切到其他分頁再回來時保留輸入內容（只在記憶體，存檔或放棄後清除）
 const ReceiptSplitPanel = ({ accounts, categories, renderTabs, onClose }) => {
     const { showAlert, showConfirm, splitContacts, handleSaveReceiptSplit, triggerHaptic } = React.useContext(DataContext);
     const expenseCats = (categories && categories.expense) || [];
     const payAccounts = (accounts || []).filter(a => a.type !== 'loan');
     const contacts = splitContacts || [];
-    const draft = useRef(receiptDraft || {}).current;
-    const [date, setDate] = useState(draft.date || getLocalDateString());
-    const [note, setNote] = useState(draft.note || '');
-    const [accountId, setAccountId] = useState(draft.accountId || (payAccounts[0] ? payAccounts[0].id : ''));
-    const [paidBy, setPaidBy] = useState(draft.paidBy || 'me');            // 誰付錢：'me' | 'other'（＝partner 付）
-    const [partner, setPartner] = useState(draft.partner || contacts[0] || '');   // 平分對象；預設分帳對象清單的第一位
-    const [totalStr, setTotalStr] = useState(draft.totalStr || '0');       // 金額一律存「算式字串」，可含 + - × ÷
-    const [amountStr, setAmountStr] = useState(draft.amountStr || '0');    // 這項金額（點歸屬後清空）
-    const [cat, setCat] = useState(draft.cat || { id: '', sub: '' });      // 目前分類，選一次就沿用
-    const [items, setItems] = useState(draft.items || []);                 // [{ id, owner: 'mine'|'half'|'p:姓名', catId, subId, expr }]
-    const [active, setActive] = useState(draft.items && draft.items.length ? 'amt' : 'total');   // 鍵盤目前輸入：'total' | 'amt'
+    const [date, setDate] = useState(getLocalDateString());
+    const [note, setNote] = useState('');
+    const [accountId, setAccountId] = useState((payAccounts[0] ? payAccounts[0].id : ''));
+    const [paidBy, setPaidBy] = useState('me');            // 誰付錢：'me' | 'other'（＝partner 付）
+    const [partner, setPartner] = useState(contacts[0] || '');   // 平分對象；預設分帳對象清單的第一位
+    const [totalStr, setTotalStr] = useState('0');       // 金額一律存「算式字串」，可含 + - × ÷
+    const [amountStr, setAmountStr] = useState('0');    // 這項金額（點歸屬後清空）
+    const [cat, setCat] = useState({ id: '', sub: '' });      // 目前分類，選一次就沿用
+    const [items, setItems] = useState([]);                 // [{ id, owner: 'mine'|'half'|'p:姓名', catId, subId, expr }]
+    const [active, setActive] = useState('total');   // 鍵盤目前輸入：'total' | 'amt'
     const [subOpen, setSubOpen] = useState(false);       // 分類列目前顯示子分類
     const [openGroup, setOpenGroup] = useState(null);    // 展開修改的那一行
     const [showSettings, setShowSettings] = useState(false);
     // 與記帳畫面共用同一個單手鍵盤偏好（mm_numpad_side）
     const [numpadSide, setNumpadSide] = useState(() => { try { return localStorage.getItem('mm_numpad_side') === 'left' ? 'left' : 'right'; } catch { return 'right'; } });
     const toggleNumpadSide = () => setNumpadSide(prev => { const next = prev === 'left' ? 'right' : 'left'; try { localStorage.setItem('mm_numpad_side', next); } catch {} return next; });
-    const itemSeq = useRef(draft.items ? draft.items.length + Date.now() : 1);
+    const itemSeq = useRef(1);
     const [lastGroup, setLastGroup] = useState(null);    // 剛加入的那一行，用來捲到可視範圍
 
-    useEffect(() => { receiptDraft = { date, note, accountId, paidBy, partner, totalStr, amountStr, cat, items }; }, [date, note, accountId, paidBy, partner, totalStr, amountStr, cat, items]);
     useEffect(() => {
         const el = lastGroup && document.getElementById('rs-group-' + lastGroup);
         if (el && el.scrollIntoView) el.scrollIntoView({ block: 'nearest' });
@@ -7450,10 +7447,9 @@ const ReceiptSplitPanel = ({ accounts, categories, renderTabs, onClose }) => {
         setPaidBy(who); setPartner(person);
     };
     const fillRemaining = () => { setAmountStr(String(remainingCents / 100)); activate('amt'); };
-    const discard = () => { receiptDraft = null; onClose(); };
     const handleClose = () => {
-        if (items.length === 0) { discard(); return; }
-        showConfirm('放棄這張收據？', `已輸入 ${items.length} 項，關閉後不會保留。`, discard);
+        if (items.length === 0) { onClose(); return; }
+        showConfirm('放棄這張收據？', `已輸入 ${items.length} 項，關閉後不會保留。`, onClose);
     };
 
     // --- 計算機鍵盤（邏輯與記帳畫面的 handleNumPad 一致：AC/back/=/運算子/小數點/00）---
@@ -7464,7 +7460,7 @@ const ReceiptSplitPanel = ({ accounts, categories, renderTabs, onClose }) => {
         if (val === 'AC') { setBuf('0'); return; }
         if (val === 'back') { setBuf(buf.length > 1 ? buf.slice(0, -1) : '0'); return; }
         if (val === '=') { setBuf(String(evalAmt(buf))); return; }
-        if (val === 'NEXT') { activate(active === 'total' ? 'amt' : 'total'); return; }
+        if (val === 'MAIN') { if (active === 'total') activate('amt'); else handleSubmit(); return; }
         if (OPS.includes(val)) {
             if (buf === '0') return;
             setBuf(OPS.includes(buf.slice(-1)) ? buf.slice(0, -1) + val : buf + val);
@@ -7509,6 +7505,7 @@ const ReceiptSplitPanel = ({ accounts, categories, renderTabs, onClose }) => {
         };
     };
 
+    const accName = (payAccounts.find(a => a.id === accountId) || {}).name || '未選帳戶';
     const handleSubmit = () => {
         if (totalCents <= 0) { showAlert('提示', '請先輸入收據總額'); return; }
         if (evalAmt(amountStr) > 0) { showAlert('提示', `還有一筆 $${formatMoney(evalAmt(amountStr))} 沒有點是誰的`); return; }
@@ -7520,9 +7517,9 @@ const ReceiptSplitPanel = ({ accounts, categories, renderTabs, onClose }) => {
         const txList = buildTxList('rcp_' + generateId());
         if (txList.length === 0) { showAlert('不需要記帳', `這張收據是${partner}付的，而且全部都是${partner}的東西。`); return; }
         const lines = groups.map(g => `${ownerLabel(g.owner)}　${catLabel(g.catId, g.subId)} $${formatMoney(g.cents / 100)}${isTheirs(g.owner) ? '（不記帳）' : ''}`).join('\n');
-        showConfirm('確認拆單', `收據總額 $${formatMoney(totalCents / 100)}，${paidBy === 'other' ? partner : '我'}付的\n\n${lines}\n\n${summarize(txList).lines.join('\n')}`, () => {
+        showConfirm('確認拆單', `收據總額 $${formatMoney(totalCents / 100)}\n${date.slice(5).replace('-', '/')}・${paidBy === 'other' ? `${partner}付` : `我付・${accName}`}\n\n${lines}\n\n${summarize(txList).lines.join('\n')}`, () => {
             handleSaveReceiptSplit(txList);
-            discard();
+            onClose();
             // 本函式在 showConfirm 的確認動作內執行，其後 showConfirm 會把對話框關掉；提示要延後才不會被一併關閉
             setTimeout(() => showAlert('收據拆單已記錄', `已建立 ${txList.length} 筆支出`), 200);
         });
@@ -7531,61 +7528,68 @@ const ReceiptSplitPanel = ({ accounts, categories, renderTabs, onClose }) => {
     const chip = (on) => `shrink-0 px-3 py-1.5 rounded-full text-sm border transition active:scale-95 whitespace-nowrap ${on ? 'bg-[#333] text-white border-[#333]' : 'bg-white text-gray-500 border-gray-200'}`;
     const inputCls = 'w-full px-3 py-2 border border-gray-200 rounded text-sm text-[#333] focus:outline-none focus:border-[#333] bg-white';
     const fieldCls = (on) => `w-full flex items-center justify-between gap-3 px-3 rounded border transition ${on ? 'border-[#333] bg-gray-50' : 'border-gray-200 bg-white'}`;
-    const status = totalCents <= 0 ? { t: '請先輸入總額', c: 'text-gray-400' }
+    const status = totalCents <= 0 ? null
         : remainingCents === 0 ? { t: '已對上 ✓', c: 'text-green-600' }
         : remainingCents > 0 ? { t: `還差 $${formatMoney(remainingCents / 100)}`, c: 'text-orange-500' }
         : { t: `超出 $${formatMoney(-remainingCents / 100)}`, c: 'text-red-500' };
     const curCat = catOf(cat.id);
+    const showTabs = active === 'total' && items.length === 0;
     const balanced = items.length > 0 && remainingCents === 0 && !(evalAmt(amountStr) > 0);   // 已對上：收起輸入區，讓明細露出來核對
-    const accName = (payAccounts.find(a => a.id === accountId) || {}).name || '未選帳戶';
 
     return (
-        <div className="fixed z-[200] bg-white flex flex-col animate-slide-up modal-curve-top overflow-hidden left-0 right-0 bottom-0" style={{ height: '92vh' }}>
-            {/* 分頁本身已寫「拆單」，不再另放標題，關閉鈕與分頁同一排 */}
-            <div className="shrink-0 relative bg-[#F5F5F3] pt-7 pl-8">
-                <button type="button" onClick={handleClose} aria-label="關閉" className="absolute left-2 bottom-4 p-2 text-gray-400 z-40"><Icon name="close" /></button>
-                {renderTabs()}
-            </div>
+        <div className="fixed z-[200] bg-white flex flex-col animate-slide-up modal-curve-top overflow-hidden left-0 right-0 bottom-0" style={{ height: '94vh' }}>
+            {/* 分頁只在還沒開始打明細時出現；之後收起，把高度留給明細（矮螢幕才不會被擋住） */}
+            {showTabs && <div className="shrink-0 bg-[#F5F5F3] pt-6">{renderTabs()}</div>}
 
-            {/* 收據總額＋是否對上：固定在最上方 */}
-            <div className="shrink-0 px-4 pt-2 space-y-1.5">
-                <button type="button" onClick={() => activate('total')} aria-label="收據總額" className={`${fieldCls(active === 'total')} py-1.5`}>
+            {/* 關閉＋總額＋是否對上＋設定：固定一排 */}
+            <div className={`shrink-0 px-3 flex items-center gap-1.5 ${showTabs ? 'pt-2' : 'pt-7'}`}>
+                <button type="button" onClick={handleClose} aria-label="關閉" className="shrink-0 p-2 text-gray-400"><Icon name="close" /></button>
+                <button type="button" onClick={() => { setShowSettings(false); activate('total'); }} aria-label="收據總額" className={`${fieldCls(active === 'total' && !showSettings)} flex-1 min-w-0 py-1.5`}>
                     <span className="text-xs text-gray-500 shrink-0">總額</span>
                     <span className="flex-1 text-left text-xl font-bold text-[#333] truncate">{fmtExpr(totalStr)}</span>
-                    <span className={`shrink-0 text-sm font-medium ${status.c}`}>{status.t}</span>
+                    {status && <span className={`shrink-0 text-sm font-medium ${status.c}`}>{status.t}</span>}
                 </button>
-                <button type="button" onClick={() => setShowSettings(v => !v)} aria-label="收據設定" className="w-full flex items-center justify-between gap-2 px-1 py-1 text-xs text-gray-500">
-                    <span className="truncate">{date.slice(5).replace('-', '/')}・{paidBy === 'other' ? `${partner}付` : `我付・${accName}`}{partner ? `・和${partner}平分` : ''}{note.trim() ? '・' + note.trim() : ''}</span>
-                    <span className="shrink-0">{showSettings ? '收合 ▴' : '更改 ▾'}</span>
-                </button>
+                <button type="button" onClick={() => setShowSettings(v => !v)} aria-label="收據設定" className={`shrink-0 px-2.5 py-2.5 rounded border text-xs ${showSettings ? 'bg-[#333] text-white border-[#333]' : 'bg-white text-gray-500 border-gray-200'}`}>設定</button>
             </div>
 
-            <div className="flex-1 min-h-0 overflow-y-auto px-4 pb-1">
-                {showSettings && (
-                    <div className="mb-2 p-3 space-y-2.5 border border-gray-200 rounded-lg">
-                        <div className="grid grid-cols-2 gap-2">
-                            <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className={inputCls} />
-                            <input type="text" value={note} onChange={(e) => setNote(e.target.value)} placeholder="備註（店家）" className={inputCls} />
-                        </div>
-                        <div className="flex items-center gap-1.5">
-                            <span className="text-xs text-gray-500 w-14 shrink-0">誰付錢</span>
+            {showSettings ? (
+                /* 設定佔滿整頁（取代明細與鍵盤），不會被輸入區擋住 */
+                <div className="flex-1 min-h-0 overflow-y-auto px-4 pt-3 pb-6 space-y-4">
+                    <div>
+                        <div className="text-xs text-gray-500 mb-1.5">誰付錢</div>
+                        <div className="flex gap-1.5">
                             <button type="button" onClick={() => changePayer('me', partner)} className={chip(paidBy === 'me')}>我付</button>
                             <button type="button" onClick={() => changePayer('other', partner)} className={chip(paidBy === 'other')}>對方付</button>
                         </div>
-                        {contacts.length > 0 && (
-                            <div className="flex items-start gap-1.5">
-                                <span className="text-xs text-gray-500 w-14 shrink-0 pt-2">{paidBy === 'other' ? '誰付的' : '和誰平分'}</span>
-                                <div className="flex flex-wrap gap-1.5">{contacts.map(c => <button key={c} type="button" onClick={() => changePayer(paidBy, c)} className={chip(partner === c)}>{c}</button>)}</div>
-                            </div>
-                        )}
-                        {paidBy === 'me'
-                            ? <select value={accountId} onChange={(e) => setAccountId(e.target.value)} aria-label="扣款帳戶" className={inputCls}>{payAccounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</select>
-                            : <div className="text-xs text-gray-500 leading-relaxed">對方付的不會扣你的帳戶，等「分帳」頁結清時才變動。</div>}
                     </div>
-                )}
-                {groups.length === 0 && !showSettings && (
-                    <div className="py-4 text-center text-xs text-gray-500 leading-relaxed">照著收據打金額，再點下方「算誰的」<br/>同一個人的會自動加在同一行</div>
-                )}
+                    {contacts.length > 0 && (
+                        <div>
+                            <div className="text-xs text-gray-500 mb-1.5">{paidBy === 'other' ? '誰付的' : '和誰平分'}</div>
+                            <div className="flex flex-wrap gap-1.5">{contacts.map(c => <button key={c} type="button" onClick={() => changePayer(paidBy, c)} className={chip(partner === c)}>{c}</button>)}</div>
+                        </div>
+                    )}
+                    {paidBy === 'me' && (
+                        <div>
+                            <div className="text-xs text-gray-500 mb-1.5">扣款帳戶</div>
+                            <select value={accountId} onChange={(e) => setAccountId(e.target.value)} aria-label="扣款帳戶" className={inputCls}>{payAccounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</select>
+                        </div>
+                    )}
+                    <div className="grid grid-cols-2 gap-2">
+                        <div><div className="text-xs text-gray-500 mb-1.5">日期</div><input type="date" value={date} onChange={(e) => setDate(e.target.value)} aria-label="日期" className={inputCls} /></div>
+                        <div><div className="text-xs text-gray-500 mb-1.5">備註</div><input type="text" value={note} onChange={(e) => setNote(e.target.value)} placeholder="店家" aria-label="備註" className={inputCls} /></div>
+                    </div>
+                    <div>
+                        <div className="text-xs text-gray-500 mb-1.5">人名按鈕位置</div>
+                        <div className="flex gap-1.5">
+                            <button type="button" onClick={() => numpadSide !== 'right' && toggleNumpadSide()} className={chip(numpadSide === 'right')}>鍵盤左邊</button>
+                            <button type="button" onClick={() => numpadSide !== 'left' && toggleNumpadSide()} className={chip(numpadSide === 'left')}>鍵盤右邊</button>
+                        </div>
+                    </div>
+                    <button type="button" onClick={() => setShowSettings(false)} className="w-full py-3 rounded-lg bg-[#333] text-white text-sm font-medium active:scale-95 transition">完成</button>
+                </div>
+            ) : (
+            <>
+            <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar px-4 pt-1">
                 {groups.map(g => (
                     <div key={g.key} id={'rs-group-' + g.id} className="border-b border-gray-200">
                         <button type="button" onClick={() => setOpenGroup(openGroup === g.key ? null : g.key)} className="w-full flex items-center gap-2 py-1.5 text-sm text-[#333] text-left">
@@ -7596,26 +7600,29 @@ const ReceiptSplitPanel = ({ accounts, categories, renderTabs, onClose }) => {
                             <Icon name={openGroup === g.key ? 'chevronUp' : 'chevronDown'} size={14} className="text-gray-400 shrink-0" />
                         </button>
                         {openGroup === g.key && (
-                            <div className="pb-2 space-y-1.5">
-                                <div className="text-[11px] text-gray-500">點金額可拿回來修改，點 ✕ 刪除</div>
-                                <div className="flex flex-wrap gap-1.5">
-                                    {g.items.map(x => (
-                                        <span key={x.id} className="flex items-center border border-gray-200 rounded-full bg-white text-sm text-[#333]">
-                                            <button type="button" onClick={() => takeBack(x)} aria-label={`修改 ${fmtExpr(x.expr)}`} className="pl-3 pr-1 py-1.5">{fmtExpr(x.expr)}</button>
-                                            <button type="button" onClick={() => removeItem(x.id)} aria-label={`刪除 ${fmtExpr(x.expr)}`} className="pl-1 pr-3 py-2 text-gray-400"><Icon name="close" size={12} /></button>
-                                        </span>
-                                    ))}
-                                </div>
+                            <div className="pb-2 flex flex-wrap gap-1.5">
+                                {g.items.map(x => (
+                                    <span key={x.id} className="flex items-center border border-gray-200 rounded-full bg-white text-sm text-[#333]">
+                                        <button type="button" onClick={() => takeBack(x)} aria-label={`修改 ${fmtExpr(x.expr)}`} className="pl-3 pr-2 py-1.5 flex items-center gap-1"><Icon name="edit" size={12} className="text-gray-400" />{fmtExpr(x.expr)}</button>
+                                        <button type="button" onClick={() => removeItem(x.id)} aria-label={`刪除 ${fmtExpr(x.expr)}`} className="pl-1 pr-3 py-2 text-gray-400"><Icon name="close" size={12} /></button>
+                                    </span>
+                                ))}
                             </div>
                         )}
                     </div>
                 ))}
             </div>
 
-            {/* 輸入區：分類（沿用）→ 金額 → 算誰的；對上後收起，拿回某筆或改總額就會再出現 */}
-            <div className="shrink-0 px-4 pt-2 pb-1 space-y-1.5 border-t border-gray-200">
-                {balanced && <div className="text-sm text-[#333]">{summarize(buildTxList('')).short}</div>}
-                {!balanced && <>
+            {/* 輸入區：金額、分類（沿用）；「算誰的」在鍵盤旁。對上後收起，拿回某筆或改總額就會再出現 */}
+            <div className="shrink-0 px-3 pt-1.5 pb-1 space-y-1.5 border-t border-gray-200">
+                {balanced ? <div className="px-1 text-sm text-[#333]">{summarize(buildTxList('')).short}</div> : <>
+                <div className={`${fieldCls(active === 'amt')} !px-0`}>
+                    <button type="button" onClick={() => activate('amt')} aria-label="這項金額" className="flex-1 min-w-0 flex items-center gap-3 px-3 py-1">
+                        <span className="text-xs text-gray-500 shrink-0">金額</span>
+                        <span className="flex-1 text-left text-xl font-bold text-[#333] truncate">{fmtExpr(amountStr)}</span>
+                    </button>
+                    {items.length > 0 && remainingCents > 0 && !(evalAmt(amountStr) > 0) && <button type="button" onClick={fillRemaining} className="shrink-0 px-3 py-2 text-xs text-gray-500">帶入差額</button>}
+                </div>
                 <div className="flex gap-1.5 overflow-x-auto no-scrollbar">
                     {subOpen && curCat ? (
                         <>
@@ -7627,36 +7634,30 @@ const ReceiptSplitPanel = ({ accounts, categories, renderTabs, onClose }) => {
                         <button key={c.id} type="button" onClick={() => chooseCat(c)} className={chip(cat.id === c.id)}>{cat.id === c.id ? catLabel(cat.id, cat.sub) : c.name}</button>
                     ))}
                 </div>
-                <button type="button" onClick={() => activate('amt')} aria-label="這項金額" className={`${fieldCls(active === 'amt')} py-1.5`}>
-                    <span className="text-xs text-gray-500 shrink-0">這項金額</span>
-                    <span className="text-xl font-bold text-[#333] truncate">{fmtExpr(amountStr)}</span>
-                </button>
-                <div className="flex flex-wrap gap-1.5 overflow-y-auto" style={{ maxHeight: '76px' }}>
-                    {ownerOptions.map(o => <button key={o} type="button" onClick={() => assign(o)} className="px-3 py-1.5 rounded-lg text-sm font-medium border border-[#333] bg-white text-[#333] transition active:scale-95 whitespace-nowrap">{ownerLabel(o)}</button>)}
-                </div>
                 </>}
             </div>
 
-            {/* 計算機鍵盤：尺寸與記帳畫面一致（鍵高 h-11、單手模式靠慣用手，換手記在 mm_numpad_side） */}
+            {/* 鍵盤（鍵高 h-11，左右位置記在 mm_numpad_side）。「算誰的」緊鄰數字鍵：打完金額往旁邊點就歸類，手不用上下移動；
+                人多時這一欄可上下滑（超過 5 個按鈕加高，讓最後一個露出半截，看得出還能滑）。右下角：打總額時＝下一步，打明細時＝存檔 */}
             <div className={`shrink-0 bg-white flex gap-1.5 p-2 pb-5 ${numpadSide === 'left' ? 'flex-row-reverse' : ''}`}>
-                <div className="w-[22%] flex flex-col gap-1.5">
-                    <button type="button" title="換手" onClick={toggleNumpadSide}
-                        className="h-8 shrink-0 rounded-lg bg-[#F9F9F9] text-gray-400 text-[10px] flex items-center justify-center gap-0.5 active:scale-95 transition">
-                        {numpadSide === 'left' ? '換右手 ›' : '‹ 換左手'}
-                    </button>
-                    <button type="button" onClick={fillRemaining} disabled={!(remainingCents > 0)}
-                        className="flex-1 rounded-lg border border-gray-200 bg-white text-gray-500 text-xs font-medium flex items-center justify-center active:scale-95 transition disabled:opacity-30">帶入差額</button>
-                    <button type="button" onClick={handleSubmit} className="flex-1 rounded-lg bg-[#333] text-white text-xs font-medium flex items-center justify-center active:scale-95 transition shadow-md">拆單存檔</button>
+                <div className="w-[24%] flex flex-col gap-1.5" style={{ height: '244px' }}>
+                    <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar flex flex-col gap-1">
+                        {ownerOptions.map(o => <button key={o} type="button" onClick={() => assign(o)} className={`shrink-0 ${ownerOptions.length > 5 ? 'h-10' : 'h-9'} px-1 rounded-lg text-sm font-medium border border-[#333] bg-white text-[#333] transition active:scale-95 truncate`}>{ownerLabel(o)}</button>)}
+                    </div>
+                    <button type="button" onClick={() => activate('total')} disabled={active === 'total'}
+                        className="h-11 shrink-0 rounded-lg bg-[#F9F9F9] text-gray-500 text-sm active:scale-95 transition disabled:opacity-30">改總額</button>
                 </div>
                 <div className="flex-1 grid grid-cols-4 gap-1.5 content-end">
-                    {[['AC','AC'],['⌫','back'],['00','00'],['÷','/'],['7','7'],['8','8'],['9','9'],['×','*'],['4','4'],['5','5'],['6','6'],['-','-'],['1','1'],['2','2'],['3','3'],['+','+'],['0','0'],['.','.'],['=','='],[active === 'total' ? '打明細' : '改總額','NEXT']].map(([disp, val]) => (
+                    {[['AC','AC'],['⌫','back'],['00','00'],['÷','/'],['7','7'],['8','8'],['9','9'],['×','*'],['4','4'],['5','5'],['6','6'],['-','-'],['1','1'],['2','2'],['3','3'],['+','+'],['0','0'],['.','.'],['=','='],[active === 'total' ? '下一步' : '存檔','MAIN']].map(([disp, val]) => (
                         <button key={val} type="button" onClick={() => press(val)}
-                            className={`rounded-lg font-light h-11 flex items-center justify-center muji-button numpad-key ${val === 'NEXT' ? 'bg-[#333] text-white text-sm shadow-md' : 'bg-[#F9F9F9] text-[#333] text-lg'}`}>
+                            className={`rounded-lg font-light h-11 flex items-center justify-center muji-button numpad-key ${val === 'MAIN' ? 'bg-[#333] text-white text-sm shadow-md' : 'bg-[#F9F9F9] text-[#333] text-lg'}`}>
                             {disp}
                         </button>
                     ))}
                 </div>
             </div>
+            </>
+            )}
         </div>
     );
 };

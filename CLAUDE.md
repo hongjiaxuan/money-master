@@ -1,7 +1,7 @@
 # MoneyMaster 記帳 APP — 專案說明
 
 ## 目前狀態（115/12/30 更新）
-**待試用**：v5.142 刪除分類／子分類可整批移轉、v5.144 拆單重做（打金額→點算誰的）與分帳對象排序（都在開發分支，尚未合併 main、未部署）；使用者確認後才部署
+**待試用**：v5.142 刪除分類／子分類可整批移轉、v5.144～v5.145 拆單重做（打金額→點算誰的）與分帳對象排序（都在開發分支，尚未合併 main、未部署）；使用者確認後才部署
 **待討論**：拆單試用後，再決定一般記帳的分帳輸入要不要一起簡化
 **做到哪**：v5.141 已上線，使用者確認手機版本、資料與雲端備份正常。舊 repo 已改名 `money-master-archive` 並轉私有，本 repo 沒有舊歷史，網址不變
 **下一步**：使用者在電腦重新 clone 並啟用個資檢查；第一次執行 `deploy.bat` 時核對畫面（v5.141 改過，尚未在 Windows 實測）
@@ -73,6 +73,7 @@ const { useState, useMemo, useEffect, useRef, useCallback } = React;
                      存檔走 handleSaveReceiptSplit（一次 set，勿改成迴圈連呼 handleSaveTransaction，會因閉包讀舊 state 互相覆蓋）
                      v5.144 起打金額後點「我的／平分／代某人」歸類，同歸屬＋同分類累加成一行＝一筆交易，由 buildTxList 換算成既有 payer；
                      畫面摘要與存檔共用 buildTxList＋calcSplitReconciliation，勿另寫公式；合計須等於總額才能存檔（已定案，勿自動補差額）
+                     v5.145 版面：「算誰的」在數字鍵旁、右下角存檔、設定為獨立整頁；改版面須同時測 390×600 與 390×844，確認按鈕沒被遮住
                      對方付時，對方自己的東西不建立交易；拆單不產生多人分帳（payer:'multi'）；不支援外幣、分期
   TransactionModal   記帳 Modal（複雜多步驟元件，勿拆分）
   QuickAddSheet      快速記帳扇形選單
